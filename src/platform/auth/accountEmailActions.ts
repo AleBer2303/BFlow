@@ -21,6 +21,7 @@ import { getFirebaseAuth } from '../../data/firebase/firebaseConfig';
 import {
   ACCOUNT_EMAIL_LANGUAGE,
   loadPersistedSession,
+  registerSignOutCleanup,
   savePersistedSession,
   withFirebaseIdentity,
   type BFlowAuthUser,
@@ -103,6 +104,13 @@ export async function requestEmailChange(newEmail: string, currentPassword: stri
 export function hasPendingEmailChange(): boolean {
   return pendingEmailChange !== null;
 }
+
+/** Limpia la marca local de cambio de correo pendiente (cierre de sesión / revocación pasiva). */
+export function clearPendingEmailChange(): void {
+  pendingEmailChange = null;
+}
+
+registerSignOutCleanup(clearPendingEmailChange);
 
 /**
  * Vuelve a leer la cuenta en Firebase Auth y actualiza la sesión guardada con el correo

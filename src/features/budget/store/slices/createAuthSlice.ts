@@ -167,6 +167,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
     };
     const { status } = await executeOptimisticCloudWrite({
       uid,
+      getCurrentUid: () => get().authUser?.uid,
       operation: { type: 'save_user_profile', payload: profile },
       performCloudWrite: async () => {
         await getBudgetRepository().saveUserProfile(uid, profile);
@@ -182,7 +183,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       setStoreState: set,
     });
 
-    if (status === 'synced' && displayName !== current.displayName) {
+    if (status === 'synced' && displayName !== current.displayName && get().authUser?.uid === uid) {
       void syncAuthDisplayName(displayName);
     }
     return status;
@@ -529,6 +530,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       // BUG-03: same path as every other write, so an offline setup is queued and replayed.
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: { type: 'save_initial_account_setup', payload },
         performCloudWrite: async () => {
           await getBudgetRepository().saveInitialAccountSetup(uid, payload);
@@ -604,10 +606,14 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
     }
 
     if (isRealAuthUser(state.authUser)) {
+      const uid = state.authUser.uid;
       try {
         const repo = getBudgetRepository();
-        await repo.resetFullAccountInCloud(state.authUser.uid, startMonth);
+        await repo.resetFullAccountInCloud(uid, startMonth);
       } catch {
+        if (get().authUser?.uid !== uid) {
+          return;
+        }
         set({
           ...previousState,
           syncMessage: 'El reseteo total de la cuenta requiere conexión a internet.',

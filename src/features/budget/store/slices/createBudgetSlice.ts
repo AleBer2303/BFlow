@@ -85,6 +85,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     if (updatedEntry && isRealAuthUser(authUser)) {
       await executeOptimisticCloudWrite({
         uid: authUser.uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_or_update_entry',
           payload: {
@@ -184,6 +185,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const entryPayments = nextDebtPayments.filter((dp) => dp.entryId === updatedEntry.id);
       await executeOptimisticCloudWrite({
         uid: authUser.uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_or_update_entry',
           payload: {
@@ -301,6 +303,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     if (isRealAuthUser(authUser)) {
       await executeOptimisticCloudWrite({
         uid: authUser.uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_custom_concept_and_entry',
           payload: {
@@ -411,6 +414,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     if (isRealAuthUser(updateAuthUser)) {
       await executeOptimisticCloudWrite({
         uid: updateAuthUser.uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: activeEntry
           ? {
               type: 'save_or_update_entry',
@@ -468,6 +472,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     if (isRealAuthUser(deleteAuthUser)) {
       await executeOptimisticCloudWrite({
         uid: deleteAuthUser.uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_concept',
           payload: { conceptId },
@@ -581,6 +586,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         entryPaymentsForCloud ?? nextDebtPayments.filter((dp) => dp.entryId === entryId);
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_or_update_entry',
           payload: {
@@ -634,6 +640,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_entry_completely',
           payload: {
@@ -694,6 +701,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_or_reset_entry',
           payload: {
@@ -736,7 +744,6 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     );
 
     const previousClosedSnapshots = state.closedSnapshots;
-    const previousUser = state.authUser;
     const previousMonthKey = state.activeMonthKey;
     const previousAvailableMonths = state.availableMonths;
     const previousEntries = state.entries;
@@ -788,6 +795,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'persist_month_close',
           payload: { monthKey: currentMonthKey, result },
@@ -797,6 +805,10 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
           await repo.persistMonthCloseResult(uid, currentMonthKey, result);
         },
         rollback: () => {
+          const latestUser = get().authUser;
+          if (!latestUser || latestUser.uid !== uid) {
+            return;
+          }
           set({
             activeMonthKey: previousMonthKey,
             availableMonths: previousAvailableMonths,
@@ -804,7 +816,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
             debtsByMonth: previousDebtsByMonth,
             savingsBucketsByMonth: previousSavingsBucketsByMonth,
             closedSnapshots: previousClosedSnapshots,
-            ...(previousUser ? { authUser: previousUser } : {}),
+            authUser: { ...latestUser, activeMonthKey: previousMonthKey },
           });
         },
         friendlyErrorMessage: 'No se pudo registrar el cierre del mes en la nube.',
@@ -835,6 +847,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'reopen_month',
           payload: { monthKey },
@@ -883,6 +896,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         const uid = authUser.uid;
         await executeOptimisticCloudWrite({
           uid,
+          getCurrentUid: () => get().authUser?.uid,
           operation: {
             type: 'reopen_month',
             payload: { monthKey },
@@ -933,6 +947,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_month',
           payload: { monthKey, fallbackMonth },

@@ -19,6 +19,7 @@ import {
 import {
   loadPersistedSession,
   savePersistedSession,
+  signOutCurrentUser,
   type BFlowAuthUser,
 } from '../authAdapter';
 import {
@@ -413,5 +414,17 @@ describe('accountEmailActions: correos de cuenta con Firebase Authentication (AD
       expect(getAuthAttemptStatus('reauth_email_change').remainingAttempts).toBe(5);
       expect(hasPendingEmailChange()).toBe(true);
     });
+  });
+
+  it('SEC-05: clears pendingEmailChange when signOutCurrentUser is called', async () => {
+    const user = buildFirebaseUser({ emailVerified: true });
+    useAuth(user);
+    savePersistedSession({ ...sessionUser, emailVerified: true, emailVerificationRequired: false });
+
+    await requestEmailChange('nuevo@correo.com', 'claveActual123');
+    expect(hasPendingEmailChange()).toBe(true);
+
+    await signOutCurrentUser();
+    expect(hasPendingEmailChange()).toBe(false);
   });
 });

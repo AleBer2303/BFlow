@@ -100,6 +100,15 @@ const SESSION_STORAGE_KEY = 'bflow.auth.session.v1';
 const LAST_LOGIN_THROTTLE_MS = 24 * 60 * 60 * 1000;
 
 const profileSyncInFlightByUid = new Map<string, Promise<BFlowAuthUser>>();
+const signOutCleanupCallbacks = new Set<() => void>();
+
+/** Registers a synchronous cleanup callback executed on `signOutCurrentUser` (avoids circular imports). */
+export function registerSignOutCleanup(callback: () => void): () => void {
+  signOutCleanupCallbacks.add(callback);
+  return () => {
+    signOutCleanupCallbacks.delete(callback);
+  };
+}
 
 function isWithinLast24Hours(isoTimestamp: string | undefined, nowMs = Date.now()): boolean {
   if (!isoTimestamp || typeof isoTimestamp !== 'string') return false;
@@ -543,6 +552,13 @@ export async function signInWithGoogle(idToken?: string): Promise<BFlowAuthUser>
 }
 
 export async function signOutCurrentUser(): Promise<void> {
+  for (const cleanup of signOutCleanupCallbacks) {
+    try {
+      cleanup();
+    } catch {
+      // Ignore cleanup callback errors
+    }
+  }
   const persistedUser = loadPersistedSession();
   savePersistedSession(null);
   if (persistedUser?.uid) {

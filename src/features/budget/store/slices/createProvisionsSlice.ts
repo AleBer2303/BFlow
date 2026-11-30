@@ -69,6 +69,7 @@ export const createProvisionsSlice: SliceCreator<ProvisionsSlice> = (set, get) =
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_provision_plan',
           payload: { plan: nextPlan },
@@ -98,6 +99,7 @@ export const createProvisionsSlice: SliceCreator<ProvisionsSlice> = (set, get) =
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_provision_plan',
           payload: { plan: nextPlan },

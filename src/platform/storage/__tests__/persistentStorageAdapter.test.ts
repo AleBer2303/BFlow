@@ -3,6 +3,7 @@ import {
   __setStorageBackendForTests,
   DEVICE_SECRET_TOKEN_KEY,
   decryptRawStringFromStorage,
+  getStorageGeneration,
   persistentStorage,
   rotateDeviceSecretToken,
   type RawStorageBackend,
@@ -176,6 +177,35 @@ describe('persistentStorageAdapter (Encrypted Persistence ADR 0015 & ADR 0016)',
     // Old ciphertext can no longer be decrypted with the rotated token and is purged
     expect(persistentStorage.getItem('sensitive_key')).toBeNull();
     expect(disk.has('sensitive_key')).toBe(false);
+  });
+
+  it('SEC-05: clears memoryStore and increments storageGeneration on rotateDeviceSecretToken while preserving non-sensitive device preferences', () => {
+    const { backend, disk } = createSimulatedDiskBackend();
+    __setStorageBackendForTests(backend);
+
+    const rateLimitPayload = {
+      attempts: { login_password: { failedAttempts: 2, lockedUntilMs: null } },
+      cooldownUntilMs: {},
+    };
+    persistentStorage.setItem('sensitive_key', { balance: 4_380_000 });
+    persistentStorage.setItem('bflow.preferences.amounts_hidden.v1', true);
+    persistentStorage.setItem('bflow.auth.rate_limit.v1', rateLimitPayload);
+
+    const generationBefore = getStorageGeneration();
+    rotateDeviceSecretToken();
+
+    expect(getStorageGeneration()).toBe(generationBefore + 1);
+    // Without resetting memory cache manually: sensitive RAM entry must already be gone
+    expect(persistentStorage.getItem('sensitive_key')).toBeNull();
+    expect(disk.has('sensitive_key')).toBe(false);
+
+    // Non-sensitive device preferences remain readable and re-encrypted under the new token
+    expect(persistentStorage.getItem<boolean>('bflow.preferences.amounts_hidden.v1')).toBe(true);
+    expect(persistentStorage.getItem('bflow.auth.rate_limit.v1')).toEqual(rateLimitPayload);
+
+    __resetMemoryCacheForTests();
+    expect(persistentStorage.getItem<boolean>('bflow.preferences.amounts_hidden.v1')).toBe(true);
+    expect(persistentStorage.getItem('bflow.auth.rate_limit.v1')).toEqual(rateLimitPayload);
   });
 
   it('migrates legacy plaintext JSON entries to encrypted envelopes on first read', () => {

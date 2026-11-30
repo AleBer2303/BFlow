@@ -40,7 +40,11 @@ export async function syncWidgetSnapshot(
 
 /** Credenciales con las que el widget refresca el snapshot; `null` las borra. */
 export function syncWidgetAuth(auth: WidgetAuthV1 | null): void {
-  latestPreviewAuthUid = auth ? widgetAuthV1Schema.parse(auth).uid : null;
+  const nextUid = auth ? widgetAuthV1Schema.parse(auth).uid : null;
+  if (latestPreviewAuthUid !== null && latestPreviewAuthUid !== nextUid) {
+    latestPreviewSnapshot = null;
+  }
+  latestPreviewAuthUid = nextUid;
 }
 
 /** Al cerrar sesión: el widget no debe seguir mostrando las cifras de la cuenta anterior. */

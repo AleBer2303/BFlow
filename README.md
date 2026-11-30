@@ -231,7 +231,7 @@ BFlow/
 │   └── workflows/                # CI/CD (ci.yml, build-ios.yml, build-android.yml, e2e.yml, release.yml)
 ├── assets/                       # Iconos y splash screens de la aplicación
 ├── docs/
-│   ├── decisions/                # Architecture Decision Records (ADR 0001 a 0039)
+│   ├── decisions/                # Architecture Decision Records (ADR 0001 a 0040)
 │   ├── guides/                   # Guías operativas (firma con iloader, validación multiplataforma, seguridad de Firebase Auth)
 │   └── Improvements/             # Auditorías (AUDITS/), plan consolidado y guías de rendimiento
 ├── e2e/                          # Flujos de Maestro sobre el APK del modo vitrina (ADR 0023)
@@ -278,7 +278,7 @@ BFlow/
 │   ├── features/                 # Pantallas y componentes por dominio funcional
 │   │   ├── accounts/             # Formulario y tarjeta de las cuentas financieras (ADR 0034)
 │   │   ├── analytics/            # Cierre de mes, historial y sección «Gráficos»
-│   │   ├── auth/                 # Login, registro con política de contraseñas, verificación de correo, perfil y recuperación
+│   │   ├── auth/                 # Login, registro con política de contraseñas, verificación de correo, perfil, recuperación y limpieza de sesión (`sessionLifecycle.ts`, ADR 0040)
 │   │   ├── budget/               # Store global (Zustand, por slices) y hooks que lo leen (useTabStore, useActiveMonthSummaries, useChartHistory)
 │   │   ├── checklist/            # Lista de movimientos y filtros
 │   │   ├── debts/                # Amortización de deudas, abonos, formulario de deuda (DebtForm) y gráfico de evolución

@@ -106,8 +106,8 @@ internal object WidgetRenderer {
 
   fun update(context: Context, kind: WidgetKind, manager: AppWidgetManager, appWidgetIds: IntArray) {
     val store = WidgetStore.get(context)
-    val snapshot = store.readSnapshot()
     val canRefresh = store.hasAuth()
+    val snapshot = if (canRefresh) store.readSnapshot() else null
     val now = System.currentTimeMillis()
     for (appWidgetId in appWidgetIds) {
       val size = sizeOf(manager, appWidgetId, kind)

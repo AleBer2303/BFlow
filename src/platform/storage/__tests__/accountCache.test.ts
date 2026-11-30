@@ -357,4 +357,23 @@ describe('accountCache', () => {
     savePersistedAccount(uid, mockAccount);
     expect(loadPersistedAccount(uid)?.historySyncedAt).toBeUndefined();
   });
+
+  it('SEC-03: never inherits pendingSaveEntry.dataRevision across different users', () => {
+    jest.useFakeTimers();
+    try {
+      schedulePersistedAccountSave('uid_user_a', mockAccount, 200, 'rev_user_a');
+      schedulePersistedAccountSave('uid_user_b', { ...mockAccount, activeMonthKey: '2026-11' }, 200);
+      flushPendingPersistedAccount();
+      __resetMemoryCacheForTests();
+
+      const envelopeB = loadPersistedAccountEnvelope('uid_user_b');
+      expect(envelopeB?.uid).toBe('uid_user_b');
+      expect(envelopeB?.dataRevision).toBeUndefined();
+      expect(envelopeB?.data.dataRevision).toBeUndefined();
+    } finally {
+      clearPersistedAccount('uid_user_a');
+      clearPersistedAccount('uid_user_b');
+      jest.useRealTimers();
+    }
+  });
 });

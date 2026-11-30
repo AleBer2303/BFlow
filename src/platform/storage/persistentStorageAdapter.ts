@@ -27,6 +27,15 @@ export type { RawStorageBackend };
 
 export const DEVICE_SECRET_TOKEN_KEY = 'bflow.security.device_token.v1';
 
+/**
+ * Preferencias y contadores locales del dispositivo (no financieros) que sobreviven a la
+ * rotación de clave al cerrar sesión: privacidad visual y límites de intentos Auth (SEC-05).
+ */
+const NON_SENSITIVE_DEVICE_KEYS = [
+  'bflow.preferences.amounts_hidden.v1',
+  'bflow.auth.rate_limit.v1',
+] as const;
+
 export interface BFlowStorageAdapter {
   getItem<T = unknown>(key: string): T | null;
   setItem<T = unknown>(key: string, value: T): void;
@@ -37,6 +46,12 @@ export interface BFlowStorageAdapter {
 const memoryStore = new Map<string, string>();
 let activeBackend: RawStorageBackend = storageBackend;
 let inMemorySecretToken: string | null = null;
+/**
+ * Changes whenever the storage underneath may differ from what callers remember: a cleared store,
+ * another backend, a rotated key or a simulated restart. Modules that keep metadata of stored
+ * values in memory (`accountCache`, OPT-02) compare it to know when to read again.
+ */
+let storageGeneration = 0;
 
 function isValidSecretToken(token: string | null | undefined): token is string {
   return typeof token === 'string' && token.trim().length >= 32;
@@ -75,14 +90,53 @@ export function getOrCreateDeviceSecretToken(): string {
   return nextToken;
 }
 
+function readPreservedDeviceEntries(): Map<string, string> {
+  const preserved = new Map<string, string>();
+  for (const key of NON_SENSITIVE_DEVICE_KEYS) {
+    const inMemory = memoryStore.get(key);
+    if (inMemory !== undefined) {
+      preserved.set(key, inMemory);
+      continue;
+    }
+    try {
+      const raw = activeBackend.getItem(key);
+      if (!raw) continue;
+      if (isEncryptedStoragePayload(raw)) {
+        const token = isValidSecretToken(inMemorySecretToken)
+          ? inMemorySecretToken
+          : activeBackend.getItem(DEVICE_SECRET_TOKEN_KEY);
+        if (isValidSecretToken(token)) {
+          const decrypted = decryptStorageValue(raw, token);
+          if (decrypted !== null) {
+            preserved.set(key, decrypted);
+          }
+        }
+      } else {
+        preserved.set(key, raw);
+      }
+    } catch {
+      // Ignore read errors for device preferences
+    }
+  }
+  return preserved;
+}
+
 /**
- * Rotates the 256-bit device secret token (called on sign-out or full account reset),
- * cryptographically invalidating any previously encrypted ciphertext residues.
+ * Rotates the 256-bit device secret token (called on sign-out, passive revocation or full
+ * account reset), clearing `memoryStore`, incrementing `storageGeneration` and cryptographically
+ * invalidating any previously encrypted ciphertext residues.
+ *
+ * Non-sensitive device preferences (`NON_SENSITIVE_DEVICE_KEYS`) are re-encrypted under the new
+ * token so UI privacy and auth rate-limits survive sign-out.
  *
  * Without a CSPRNG there is no new token: the old one is discarded anyway, so the residues
  * stay unreadable, and `null` is returned.
  */
 export function rotateDeviceSecretToken(): string | null {
+  const preservedDeviceEntries = readPreservedDeviceEntries();
+  memoryStore.clear();
+  storageGeneration += 1;
+
   let nextToken: string | null = null;
   try {
     nextToken = generateSecretToken256();
@@ -98,6 +152,17 @@ export function rotateDeviceSecretToken(): string | null {
     }
   } catch {
     // Ignore storage error
+  }
+
+  if (nextToken !== null) {
+    for (const [key, serialized] of preservedDeviceEntries) {
+      memoryStore.set(key, serialized);
+      try {
+        activeBackend.setItem(key, encryptStorageValue(serialized, nextToken));
+      } catch {
+        // Ignore re-encryption write error
+      }
+    }
   }
   return nextToken;
 }
@@ -128,13 +193,6 @@ export function __resetMemoryCacheForTests(): void {
   inMemorySecretToken = null;
   storageGeneration += 1;
 }
-
-/**
- * Changes whenever the storage underneath may differ from what callers remember: a cleared store,
- * another backend or a simulated restart. Modules that keep metadata of stored values in memory
- * (`accountCache`, OPT-02) compare it to know when to read again.
- */
-let storageGeneration = 0;
 
 export function getStorageGeneration(): number {
   return storageGeneration;

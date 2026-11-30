@@ -11,10 +11,14 @@
  */
 
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   browserLocalPersistence,
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   setPersistence,
   signInWithCredential,
@@ -27,6 +31,7 @@ import {
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import { getFirebaseAuth, getFirebaseDb } from '../../data/firebase/firebaseConfig';
+import { FirestoreBudgetRepository } from '../../data/repositories/firestoreBudgetRepository';
 import { stripUndefinedFields } from '../../data/mappers/firestoreSchemas';
 import { describeUnmetPasswordRule } from '../../domain/auth/passwordPolicy';
 import { toBogotaMonthKey } from '../../domain/date/monthKey';
@@ -440,6 +445,9 @@ export function formatAuthError(err: unknown, fallbackMessage: string): string {
   if (msg.includes('auth/operation-not-allowed')) {
     return 'Esta acción no está habilitada en el proyecto de Firebase.';
   }
+  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+    return 'Se canceló la verificación con Google. Inténtalo de nuevo.';
+  }
   return msg || fallbackMessage;
 }
 
@@ -549,6 +557,76 @@ export async function signInWithGoogle(idToken?: string): Promise<BFlowAuthUser>
   throw new Error(
     'En Expo Go para iOS inicia sesión con tu correo y contraseña. El acceso directo con Google en iOS se activa en la build nativa .ipa (Modo B) o desde el navegador web.'
   );
+}
+
+export interface DeleteCurrentUserOptions {
+  currentPassword?: string;
+  googleIdToken?: string;
+  deleteCloudData?: (uid: string) => Promise<void>;
+}
+
+/**
+ * Re-authenticates the active Firebase user, deletes all Cloud Firestore data under
+ * `users/{uid}` while `request.auth.uid == uid` is still valid, deletes the Firebase Auth
+ * account, and invokes registered sign-out cleanup callbacks.
+ */
+export async function reauthenticateAndDeleteCurrentUser(
+  options: DeleteCurrentUserOptions = {}
+): Promise<void> {
+  const auth = getFirebaseAuth();
+  const firebaseUser = auth.currentUser;
+  if (!firebaseUser) {
+    throw new Error('Inicia sesión de nuevo para eliminar tu cuenta.');
+  }
+
+  const provider = resolveAuthProvider(firebaseUser);
+  if (provider === 'password') {
+    if (!options.currentPassword) {
+      throw new Error('Escribe tu contraseña actual para confirmar la eliminación.');
+    }
+    if (!firebaseUser.email) {
+      throw new Error('Inicia sesión de nuevo para eliminar tu cuenta.');
+    }
+    const accountEmail = firebaseUser.email;
+    const currentPassword = options.currentPassword;
+    await runPasswordAttempt(
+      'reauth_delete_account',
+      'La contraseña actual no es correcta.',
+      () =>
+        reauthenticateWithCredential(
+          firebaseUser,
+          EmailAuthProvider.credential(accountEmail, currentPassword)
+        )
+    );
+  } else if (options.googleIdToken) {
+    await reauthenticateWithCredential(
+      firebaseUser,
+      GoogleAuthProvider.credential(options.googleIdToken)
+    );
+  } else if (Platform.OS === 'web') {
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    await reauthenticateWithPopup(firebaseUser, googleProvider);
+  } else {
+    throw new Error(
+      'Para eliminar tu cuenta de Google desde este dispositivo, inicia sesión nuevamente desde la versión web.'
+    );
+  }
+
+  const deleteCloud =
+    options.deleteCloudData ??
+    ((uid: string) => new FirestoreBudgetRepository().deleteAllUserCloudData(uid));
+  await deleteCloud(firebaseUser.uid);
+
+  await deleteUser(firebaseUser);
+
+  for (const cleanup of signOutCleanupCallbacks) {
+    try {
+      cleanup();
+    } catch {
+      // Ignore cleanup callback errors
+    }
+  }
 }
 
 export async function signOutCurrentUser(): Promise<void> {

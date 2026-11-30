@@ -29,6 +29,7 @@ import { useSafeInsets } from '../../../platform/insets/useSafeInsets';
 import { formatAppVersionLabel } from '../../../platform/mode/appVersion';
 import { useCountdown } from '../hooks/useCountdown';
 import { AccountEmailForm, AccountPasswordCard, ProfileDetailsForm } from './AccountProfileForms';
+import { DeleteAccountCard } from './DeleteAccountCard';
 
 /** Edition shown beside the version: the material of the running platform skin. */
 const APP_EDITION_LABEL: Record<PlatformSkinId, string> = {
@@ -59,6 +60,10 @@ export interface AccountProfileWorkspaceViewProps {
   /** Envía el correo de verificación a una cuenta que aún no lo ha verificado. */
   onSendEmailVerification?: () => Promise<void> | void;
   onResetFullAccount?: () => void;
+  onDeleteAccount?: (options?: {
+    currentPassword?: string;
+    googleIdToken?: string;
+  }) => Promise<void> | void;
   testID?: string;
 }
 
@@ -130,6 +135,7 @@ export function AccountProfileWorkspaceView({
   onRequestEmailChange,
   onSendEmailVerification,
   onResetFullAccount,
+  onDeleteAccount,
   testID = 'account-profile-workspace-view',
 }: AccountProfileWorkspaceViewProps): React.JSX.Element {
   const { colors, mode, radius, spacing, skin, skinSpec, minTouchTarget } = useBFlowTheme();
@@ -407,6 +413,10 @@ export function AccountProfileWorkspaceView({
               )}
             </View>
             </GlassSurface>
+          </ScrollRevealSection>
+
+          <ScrollRevealSection>
+            <DeleteAccountCard authUser={authUser} onDeleteAccount={onDeleteAccount} />
           </ScrollRevealSection>
         </View>
       </ResponsiveColumns>

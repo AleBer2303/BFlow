@@ -14,7 +14,10 @@
 
 import { persistentStorage } from '../storage/persistentStorageAdapter';
 
-export type AuthAttemptAction = 'login_password' | 'reauth_email_change';
+export type AuthAttemptAction =
+  | 'login_password'
+  | 'reauth_email_change'
+  | 'reauth_delete_account';
 export type AuthCooldownAction = 'password_reset_email' | 'verification_email' | 'manual_sync';
 
 export const MAX_FAILED_PASSWORD_ATTEMPTS = 5;

@@ -541,6 +541,20 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
     void useBudgetStore.getState().resetFullAccount();
   }, []);
 
+  const handleDeleteAccount = useCallback<NonNullable<AccountTabProps['onDeleteAccount']>>(
+    async (options) => {
+      triggerHaptic('warning');
+      try {
+        await useBudgetStore.getState().deleteUserAccount(options);
+        setAuthErrorMessage(null);
+        setAuthStatusMessage('Tu cuenta y todos tus datos fueron eliminados permanentemente.');
+      } catch (err) {
+        throw new Error(formatAuthError(err, 'No fue posible eliminar tu cuenta.'));
+      }
+    },
+    []
+  );
+
   const accountTabProps = useMemo<AccountTabProps>(
     () => ({
       onSignOut: handleSignOut,
@@ -550,6 +564,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
       onRequestEmailChange: handleAccountRequestEmailChange,
       onSendEmailVerification: handleAccountSendEmailVerification,
       onResetFullAccount: handleResetFullAccount,
+      onDeleteAccount: handleDeleteAccount,
     }),
     [
       handleSignOut,
@@ -559,6 +574,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
       handleAccountRequestEmailChange,
       handleAccountSendEmailVerification,
       handleResetFullAccount,
+      handleDeleteAccount,
     ]
   );
 

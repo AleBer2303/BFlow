@@ -146,6 +146,7 @@ export interface BudgetRepository {
   saveActiveMonthKey(uid: string, monthKey: string): Promise<void>;
   saveUserProfile(uid: string, profile: UserProfileFields): Promise<void>;
   resetFullAccountInCloud(uid: string, newStartMonthKey: string): Promise<void>;
+  deleteAllUserCloudData(uid: string): Promise<void>;
   reopenMonthInCloud(uid: string, monthKey: string): Promise<void>;
   deleteMonthInCloud(uid: string, monthKey: string, fallbackMonthKey: string): Promise<void>;
   closeMonth(uid: string, monthKey: string, closedAtIso?: string): Promise<CloseMonthResult>;

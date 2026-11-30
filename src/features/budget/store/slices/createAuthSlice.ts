@@ -28,9 +28,11 @@ import {
   type ProvisionItemSpec,
   type SavingsBucket,
 } from '../../../../domain';
+import { cancelCloudWidgetSnapshotWrite } from '../../../../data/repositories/widgetSnapshotRepository';
 import {
   PROFILE_DISPLAY_NAME_MAX_LENGTH,
   PROFILE_FINANCIAL_GOAL_MAX_LENGTH,
+  reauthenticateAndDeleteCurrentUser,
   savePersistedSession,
   syncAuthDisplayName,
   type BFlowAuthUser,
@@ -38,6 +40,7 @@ import {
 import { sanitizeProfilePhotoUrl } from '../../../../platform/media/profilePhotoValidation';
 import { isDemoModeEnabled } from '../../../../platform/mode/demoMode';
 import {
+  cancelPendingPersistedAccountSave,
   clearPersistedAccount,
   loadPersistedAccount,
 } from '../../../../platform/storage/accountCache';
@@ -45,7 +48,10 @@ import {
   clearOfflineWriteQueue,
   executeOptimisticCloudWrite,
 } from '../../../../platform/storage/offlineWriteQueue';
+import { rotateDeviceSecretToken } from '../../../../platform/storage/persistentStorageAdapter';
+import { clearWidgetData } from '../../../../platform/widgets';
 import {
+  cancelPendingWidgetSync,
   getBudgetRepository,
   buildCleanEmptyWorkspaceState,
   buildHydratedWorkspaceState,
@@ -621,6 +627,36 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
         triggerWidgetSync(get());
       }
     }
+  },
+
+  deleteUserAccount: async (options) => {
+    const currentUser = get().authUser;
+    if (!currentUser) {
+      return;
+    }
+    if (!isRealAuthUser(currentUser)) {
+      throw new Error('Esta acción solo está disponible con una cuenta real de BFlow.');
+    }
+
+    const uid = currentUser.uid;
+    cancelCloudWidgetSnapshotWrite();
+    cancelPendingWidgetSync();
+    cancelPendingPersistedAccountSave(uid);
+
+    await reauthenticateAndDeleteCurrentUser({
+      ...options,
+      deleteCloudData: (targetUid) => getBudgetRepository().deleteAllUserCloudData(targetUid),
+    });
+
+    cancelCloudWidgetSnapshotWrite();
+    cancelPendingWidgetSync();
+    cancelPendingPersistedAccountSave(uid);
+    clearWidgetData();
+    clearPersistedAccount(uid);
+    clearOfflineWriteQueue(uid);
+    savePersistedSession(null);
+    rotateDeviceSecretToken();
+    get().clearWorkspaceSession();
   },
   };
 };

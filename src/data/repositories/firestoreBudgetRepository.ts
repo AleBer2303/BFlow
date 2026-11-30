@@ -111,6 +111,18 @@ import type {
   UserProfileFields,
 } from './budgetRepositoryTypes';
 
+const USER_SUBCOLLECTIONS = [
+  'concepts',
+  'entries',
+  'debts',
+  'debtPayments',
+  'savingsBuckets',
+  'provisionPlans',
+  'monthSnapshots',
+  'financialAccounts',
+  'widgetSnapshots',
+] as const;
+
 /** `users/{uid}` fields, or undefined when the document does not exist. */
 function readUserDocumentData(snap: DocumentSnapshot): UserDocumentData {
   return snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
@@ -1287,19 +1299,8 @@ export class FirestoreBudgetRepository implements BudgetRepository {
   }
 
   async resetFullAccountInCloud(uid: string, newStartMonthKey: string): Promise<void> {
-    const subcollections = [
-      'concepts',
-      'entries',
-      'debts',
-      'debtPayments',
-      'savingsBuckets',
-      'provisionPlans',
-      'monthSnapshots',
-      'financialAccounts',
-    ] as const;
-
     const snapshots = await Promise.all(
-      subcollections.map((sub) => getDocs(collection(this.db, 'users', uid, sub)))
+      USER_SUBCOLLECTIONS.map((sub) => getDocs(collection(this.db, 'users', uid, sub)))
     );
 
     const allDocRefs = snapshots.flatMap((snap) => snap.docs.map((d) => d.ref));
@@ -1331,5 +1332,29 @@ export class FirestoreBudgetRepository implements BudgetRepository {
         accountResetByUser: true,
       }
     );
+  }
+
+  /**
+   * Deletes all 9 user subcollections and the root `users/{uid}` document in raw `writeBatch`
+   * chunks of up to 450 operations (never `commitUserDataMutationBatch`, which would recreate
+   * `/users/{uid}` via `{ merge: true }`).
+   */
+  async deleteAllUserCloudData(uid: string): Promise<void> {
+    const snapshots = await Promise.all(
+      USER_SUBCOLLECTIONS.map((sub) => getDocs(collection(this.db, 'users', uid, sub)))
+    );
+
+    const allDocRefs = snapshots.flatMap((snap) => snap.docs.map((d) => d.ref));
+    const refsToDelete = [...allDocRefs, doc(this.db, 'users', uid)];
+
+    const chunkSize = 450;
+    for (let i = 0; i < refsToDelete.length; i += chunkSize) {
+      const chunk = refsToDelete.slice(i, i + chunkSize);
+      const batch = writeBatch(this.db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
   }
 }

@@ -196,6 +196,10 @@ export interface AuthSlice {
   setNeedsOnboarding: (needsOnboarding: boolean) => void;
   completeInitialAccountSetup: (input: InitialOnboardingConfigInput) => Promise<void>;
   resetFullAccount: (newStartMonthKey?: string) => Promise<void>;
+  deleteUserAccount: (options?: {
+    currentPassword?: string;
+    googleIdToken?: string;
+  }) => Promise<void>;
 }
 
 export interface SyncSlice {

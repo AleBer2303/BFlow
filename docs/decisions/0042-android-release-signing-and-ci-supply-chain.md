@@ -84,7 +84,7 @@ keytool -list -v -keystore upload-keystore.jks -alias bflow-upload
 
 - **Windows 11 (PowerShell):**
   ```powershell
-  [Convert]::ToBase64String([IO.File]::ReadAllBytes("upload-keystore.jks")) | Set-Clipboard
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path ".\upload-keystore.jks").Path)) | Set-Clipboard
   ```
 - **Linux / macOS (bash):**
   ```bash
@@ -105,6 +105,16 @@ keytool -list -v -keystore upload-keystore.jks -alias bflow-upload
 
 - **Respaldo obligatorio:** Guarda `upload-keystore.jks` y ambas contraseñas en un gestor de contraseñas y en al menos una copia cifrada offline. Si se pierde esta clave y no está activo Play App Signing, no podrás firmar actualizaciones compatibles sobre instalaciones existentes.
 - **Migración:** Los dispositivos que tengan instalada una versión previa firmada con `debug.keystore` deberán desinstalarla antes de instalar el primer APK firmado con `upload-keystore.jks` (los datos financieros están respaldados en Cloud Firestore).
+
+### 3.6. Flujo operativo de commits, push a `main` y releases a partir de este ADR
+
+1. **Desarrollo en rama dedicada:** Crea tu rama desde `develop` (o `security-audit`) y haz commits descriptivos sin secretos ni archivos `.jks`/`.keystore`. Antes de subir, ejecuta `npm run test:scripts`, `npm run typecheck`, `npm run lint` y `npm test`.
+2. **Pull Request hacia `main`:** `ci.yml` ejecuta todas las pruebas y la guardia fail-closed `scripts/check-src-tests-guard.mjs` (si modificaste `src/`, debes incluir tests). En el PR **no** se ejecutan `build-android.yml` ni `build-ios.yml`, ni se accede a los secretos de `production-release`.
+3. **Merge / push a `main`:**
+   - Si solo cambiaste `docs/**` o `*.md`, solo corre `ci.yml` (no se consumen minutos de compilación nativa).
+   - Si cambiaste código, además de `ci.yml` se disparan `build-ios.yml` y `build-android.yml`; este último entra al environment `production-release` (si activaste *Required reviewers*, aprobarás la ejecución en GitHub Actions), firma `.apk`/`.aab` con tu keystore y publica el GitHub Release.
+   - No ejecutes `build-android.yml` manualmente (`workflow_dispatch`) desde ramas distintas a `main`, ya que `production-release` rechazará el despliegue por política de ramas.
+4. **Publicar una versión `vX.Y.Z`:** Usa **Actions → Release → Run workflow** sobre `main` (eligiendo `patch`, `minor` o `major`, con opción `dry_run: true`). No crees ni empujes tags `v*` a mano. Ver también [`AGENTS.md`](../../AGENTS.md#8-flujo-de-ramas-commits-push-a-main-y-releases-adr-0023-0029-y-0042).
 
 ---
 

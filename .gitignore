@@ -27,6 +27,8 @@ coverage/
 !.env.example
 GoogleService-Info.plist
 google-services.json
+*.keystore
+*.jks
 
 # OS / Editor
 .DS_Store

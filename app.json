@@ -42,6 +42,7 @@
       "expo-router",
       "@bacons/apple-targets",
       "./plugins/withAndroidKeepRules",
+      "./plugins/withAndroidReleaseSigning",
       "expo-sqlite",
       "expo-secure-store",
       "expo-status-bar",

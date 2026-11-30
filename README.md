@@ -228,10 +228,10 @@ Widgets de iOS en [`targets/widgets/`](targets/widgets/) (SwiftUI, compilados co
 BFlow/
 ├── .agents/                      # Configuración de agentes, roles y skills (Antigravity)
 ├── .github/
-│   └── workflows/                # CI/CD (ci.yml, build-ios.yml, build-android.yml, e2e.yml, release.yml)
+│   └── workflows/                # CI/CD (ci.yml, build-ios.yml, build-android.yml, _reusable-build-*.yml, e2e.yml, release.yml)
 ├── assets/                       # Iconos y splash screens de la aplicación
 ├── docs/
-│   ├── decisions/                # Architecture Decision Records (ADR 0001 a 0040)
+│   ├── decisions/                # Architecture Decision Records (ADR 0001 a 0042)
 │   ├── guides/                   # Guías operativas (firma con iloader, validación multiplataforma, seguridad de Firebase Auth)
 │   └── Improvements/             # Auditorías (AUDITS/), plan consolidado y guías de rendimiento
 ├── e2e/                          # Flujos de Maestro sobre el APK del modo vitrina (ADR 0023)
@@ -240,7 +240,7 @@ BFlow/
 ├── fixtures/                     # Datos dorados de prueba (october-2026.json)
 ├── modules/
 │   └── bflow-widgets/            # Widgets de Android: módulo Expo local con RemoteViews y WorkManager (ADR 0021)
-├── plugins/                      # Config plugins locales del prebuild (reglas keep de R8 para Android, ADR 0013)
+├── plugins/                      # Config plugins locales del prebuild (keep rules R8 ADR 0013 y firma release Android ADR 0042)
 ├── scripts/                      # Linting, guardias de CI (tests, workflows, worklets, enlaces de los Markdown), release y start-demo.mjs del modo vitrina
 ├── src/
 │   ├── app/                      # Expo Router (punto de entrada _layout.tsx, index.tsx)
@@ -378,13 +378,13 @@ Toda la automatización de BFlow se ejecuta en **GitHub Actions**:
 Se ejecuta en cada `push` a las ramas `main` o `develop`, y en cada Pull Request hacia `main` (con `concurrency` cancelando ejecuciones obsoletas):
 - Comprueba paridad con el fixture dorado (`scripts/verify-phase0-fixture.test.mjs`) y corre `npm run test:scripts`: release, guardias de workflows y de worklets, compresión de iconos y guardia de enlaces de los Markdown.
 - Evalúa la guardia heurística en PRs: cualquier cambio en `src/` debe incluir tests nuevos o actualizados (`scripts/check-src-tests-guard.mjs`).
-- Ejecuta `npm run typecheck`, `npm run lint`, restaura/guarda `.jest-cache` con `actions/cache@v4` y corre `npm test -- --coverage --ci`.
+- Ejecuta `npm run typecheck`, `npm run lint`, restaura/guarda `.jest-cache` con `actions/cache` (fijado por SHA-40) y corre `npm test -- --coverage --ci`.
 
-### 2. `build-ios.yml` y `build-android.yml` (Compilación Nativa Optimizada, ADR 0029)
-Se ejecutan en `push` a `main` (ignorando cambios exclusivos en `docs/**` y `*.md` mediante `paths-ignore`), en tags `v*`, bajo demanda (`workflow_dispatch`) o como workflows reutilizables desde `release.yml`:
-- **Sin triple ejecución de tests en `main`:** en `push` a `main`, ambos workflows omiten su `quality-gate` interno (ya cubierto por `ci.yml`); en tags `v*` y `workflow_dispatch` sí ejecutan `quality-gate` con caché `.jest-cache`. Todos mantienen `concurrency` con `cancel-in-progress: true`.
-- **iOS (`build-ios.yml` en `macos-26`):** genera el proyecto nativo con `npx expo prebuild --platform ios --clean --no-install`, cachea CocoaPods por `hashFiles('ios/Podfile', 'package-lock.json')`, habilita `ccache` (`~/Library/Caches/ccache`, `USE_CCACHE=1`), compila con `xcodebuild` (`COMPILER_INDEX_STORE_ENABLE=NO`, sin firma) y empaqueta `BFlow-unsigned.ipa`.
-- **Android (`build-android.yml` en `ubuntu-latest`):** configura JDK 17 y Gradle (`gradle/actions/setup-gradle@v4`), genera el proyecto nativo y compila `BFlow-test.apk` y `BFlow.aab` en **una sola invocación de Gradle** (`./gradlew assembleRelease bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a`) con `org.gradle.caching=true` y `org.gradle.parallel=true`.
+### 2. `build-ios.yml` y `build-android.yml` (Compilación Nativa Optimizada y Firma Release, ADR 0029 y 0042)
+Se ejecutan en `push` a `main` (ignorando cambios exclusivos en `docs/**` y `*.md` mediante `paths-ignore`), en tags `v*`, bajo demanda (`workflow_dispatch`) o desde `release.yml` invocando los workflows reutilizables internos de solo lectura (`_reusable-build-ios.yml` y `_reusable-build-android.yml`), mientras la publicación de GitHub Releases corre en un job separado `publish-release` con `contents: write`:
+- **Sin triple ejecución de tests en `main`:** en `push` a `main`, ambos workflows omiten su `quality-gate` interno (ya cubierto por `ci.yml`); en tags `v*` y `workflow_dispatch` sí ejecutan `quality-gate` con caché `.jest-cache`. Todos mantienen `concurrency` con `cancel-in-progress: true` y Actions fijadas por SHA-40.
+- **iOS (`_reusable-build-ios.yml` en `macos-26`):** genera el proyecto nativo con `npx expo prebuild --platform ios --clean --no-install`, cachea CocoaPods por `hashFiles('ios/Podfile', 'package-lock.json')`, habilita `ccache` (`~/Library/Caches/ccache`, `USE_CCACHE=1`), compila con `xcodebuild` (`COMPILER_INDEX_STORE_ENABLE=NO`, sin firma) y empaqueta `BFlow-unsigned.ipa`.
+- **Android (`_reusable-build-android.yml` en `ubuntu-latest`):** corre bajo el environment `production-release`, decodifica de forma fail-closed la keystore de producción (`ANDROID_KEYSTORE_BASE64`) inyectada por `plugins/withAndroidReleaseSigning.js`, configura JDK 17 y Gradle (`gradle/actions/setup-gradle`), genera el proyecto nativo y compila `BFlow-test.apk` y `BFlow.aab` en **una sola invocación de Gradle** (`./gradlew assembleRelease bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a`) con `org.gradle.caching=true` y `org.gradle.parallel=true`, verifica con `keytool` que no esté firmado con certificado debug y limpia la keystore en `if: always()`.
 
 ### 3. Instalación en iPhone con `iloader` (Ciclo de 7 Días)
 Sigue la guía detallada en [`docs/guides/iloader-signing-guide.md`](docs/guides/iloader-signing-guide.md):

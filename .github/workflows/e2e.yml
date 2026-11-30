@@ -26,6 +26,7 @@ env:
   EMULATOR_TARGET: default
   EMULATOR_PROFILE: pixel_6
   MAESTRO_VERSION: 2.12.1
+  MAESTRO_SHA256: 54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7
 
 jobs:
   maestro-android:
@@ -34,22 +35,24 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Gradle (with dependency cache)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Install JS dependencies
         run: npm ci --legacy-peer-deps
@@ -60,15 +63,17 @@ jobs:
       - name: Generate native Android project (Expo Prebuild)
         env:
           EXPO_NO_GIT_STATUS: 1
+          # Solo para pruebas E2E en emulador sin credenciales de publicación (SEC-01).
+          BFLOW_ALLOW_DEBUG_RELEASE_SIGNING: 'true'
         run: npx expo prebuild --platform android --clean --no-install
 
       # Variante release (R8 activo y bundle de JS embebido, como el .apk publicado; ADR 0013
-      # y 0019), firmada con la keystore de depuración y solo para la ABI del emulador.
+      # y 0019), firmada con la keystore de depuración solo para la ABI del emulador.
       - name: Build E2E-only demo APK (never published)
         working-directory: android
         env:
           EXPO_PUBLIC_BFLOW_DEMO: '1'
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=${{ env.EMULATOR_ARCH }} --no-daemon
+        run: ./gradlew assembleRelease "-PreactNativeArchitectures=${EMULATOR_ARCH}" --no-daemon
 
       - name: Enable KVM for the emulator
         run: |
@@ -78,7 +83,7 @@ jobs:
 
       - name: Cache AVD snapshot
         id: avd-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.android/avd/*
@@ -87,7 +92,7 @@ jobs:
 
       - name: Create AVD and generate snapshot for caching
         if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.EMULATOR_API_LEVEL }}
           arch: ${{ env.EMULATOR_ARCH }}
@@ -98,13 +103,23 @@ jobs:
           disable-animations: false
           script: echo "AVD snapshot generated"
 
-      - name: Install Maestro CLI
+      - name: Install Maestro CLI (pinned version + SHA-256 verification)
         run: |
-          curl -fsSL "https://get.maestro.mobile.dev" | bash
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          MAESTRO_ZIP="${RUNNER_TEMP}/maestro.zip"
+          MAESTRO_EXTRACT_DIR="${RUNNER_TEMP}/maestro-extract"
+          curl -fsSL "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip" -o "${MAESTRO_ZIP}"
+          echo "${MAESTRO_SHA256}  ${MAESTRO_ZIP}" | sha256sum --check -
+          rm -rf "${MAESTRO_EXTRACT_DIR}" "${HOME}/.maestro"
+          mkdir -p "${MAESTRO_EXTRACT_DIR}" "${HOME}/.maestro"
+          unzip -qo "${MAESTRO_ZIP}" -d "${MAESTRO_EXTRACT_DIR}"
+          cp -rf "${MAESTRO_EXTRACT_DIR}/maestro/." "${HOME}/.maestro/"
+          rm -rf "${MAESTRO_ZIP}" "${MAESTRO_EXTRACT_DIR}"
+          echo "${HOME}/.maestro/bin" >> "$GITHUB_PATH"
+          "${HOME}/.maestro/bin/maestro" --version
 
       - name: Run Maestro flows
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.EMULATOR_API_LEVEL }}
           arch: ${{ env.EMULATOR_ARCH }}
@@ -118,7 +133,7 @@ jobs:
       # Solo diagnóstico: informe JUnit, capturas y logs de Maestro, y logcat. El APK no se sube.
       - name: Upload Maestro artifacts (on failure)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: maestro-e2e-artifacts
           path: |

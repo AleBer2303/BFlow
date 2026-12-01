@@ -397,3 +397,35 @@ describe('DebtsWorkspaceView paid-off banner (CC-05)', () => {
     expect(screen.queryByTestId('debt-paid-off-banner')).toBeNull();
   });
 });
+
+describe.each(['ios', 'android', 'web'] as const)(
+  'DebtForm SEC-10 monetary bounds (%s skin)',
+  (skin) => {
+    it('enforces maxLength 17 on amount/installment inputs and rejects oversized openingBalance or installment', () => {
+      const onCreateDebt = jest.fn();
+      render(
+        <BFlowThemeProvider skin={skin} initialMode="dark">
+          <DebtsWorkspaceView debtSummary={BASE_DEBT_SUMMARY} onCreateDebt={onCreateDebt} />
+        </BFlowThemeProvider>
+      );
+
+      fireEvent.press(screen.getByTestId('debts-add-new-debt-button'));
+
+      const amountInput = screen.getByTestId('debt-form-amount-input');
+      const installmentInput = screen.getByTestId('debt-form-installment-input');
+      expect(amountInput.props.maxLength).toBe(17);
+      expect(installmentInput.props.maxLength).toBe(17);
+
+      fireEvent.changeText(screen.getByTestId('debt-form-name-input'), 'Crédito prueba');
+      fireEvent.changeText(screen.getByTestId('debt-form-lender-input'), 'Banco');
+      fireEvent.changeText(amountInput, '10000000000000'); // 10^13 > MAX_SINGLE_MONEY_AMOUNT
+      fireEvent.press(screen.getByTestId('debt-form-submit-button'));
+      expect(onCreateDebt).not.toHaveBeenCalled();
+
+      fireEvent.changeText(amountInput, '1000000');
+      fireEvent.changeText(installmentInput, '99999999999999999999'); // > MAX_SAFE_INTEGER
+      fireEvent.press(screen.getByTestId('debt-form-submit-button'));
+      expect(onCreateDebt).not.toHaveBeenCalled();
+    });
+  }
+);

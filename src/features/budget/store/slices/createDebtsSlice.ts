@@ -80,6 +80,7 @@ export const createDebtsSlice: SliceCreator<DebtsSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_debt',
           payload: { debt: newDebt },
@@ -194,6 +195,7 @@ export const createDebtsSlice: SliceCreator<DebtsSlice> = (set, get) => {
       const nonNullDebt = updatedDebt;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_debt',
           payload: { debt: nonNullDebt },
@@ -245,6 +247,7 @@ export const createDebtsSlice: SliceCreator<DebtsSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_debt',
           payload: { debtId },

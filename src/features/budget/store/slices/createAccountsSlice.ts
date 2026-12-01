@@ -89,6 +89,7 @@ export const createAccountsSlice: SliceCreator<AccountsSlice> = (set, get) => {
         const uid = authUser.uid;
         await executeOptimisticCloudWrite({
           uid,
+          getCurrentUid: () => get().authUser?.uid,
           operation: { type: 'save_financial_account', payload: { account } },
           performCloudWrite: async () => {
             await getBudgetRepository().saveFinancialAccount(uid, account);
@@ -122,6 +123,7 @@ export const createAccountsSlice: SliceCreator<AccountsSlice> = (set, get) => {
         const uid = authUser.uid;
         await executeOptimisticCloudWrite({
           uid,
+          getCurrentUid: () => get().authUser?.uid,
           operation: { type: 'save_financial_account', payload: { account: updated } },
           performCloudWrite: async () => {
             await getBudgetRepository().saveFinancialAccount(uid, updated);
@@ -147,6 +149,7 @@ export const createAccountsSlice: SliceCreator<AccountsSlice> = (set, get) => {
         const uid = authUser.uid;
         await executeOptimisticCloudWrite({
           uid,
+          getCurrentUid: () => get().authUser?.uid,
           operation: { type: 'delete_financial_account', payload: { accountId } },
           performCloudWrite: async () => {
             await getBudgetRepository().deleteFinancialAccount(uid, accountId);

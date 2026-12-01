@@ -152,4 +152,55 @@ describe('domain/savings & domain/provisions — Savings Buckets and Provision P
       suggestedMonthlySavingCop: 166_667,
     });
   });
+
+  it('clamps provision periodMonths to MAX_HORIZON_MONTHS and throws on safe-integer overflow', () => {
+    const plan: ProvisionPlan = {
+      recurringMonthlyTotalCop: 0,
+      totalWithTargetGoalCop: 1_200_000,
+      items: [
+        {
+          id: 'goal_century',
+          displayName: 'Meta larga',
+          monthlyAmountCop: 1_000,
+          periodMonths: 5000,
+          targetAmountCop: 1_200_000,
+          kind: 'target_goal',
+        },
+      ],
+    };
+    const summary = calculateProvisionPlanSummary(plan, sampleEntries, 0, '2026-10');
+    expect(summary.targetGoals[0]?.monthsUntilTarget).toBe(1200);
+    expect(summary.targetGoals[0]?.targetMonthKey).toBe('2126-10');
+
+    const overflowBudget = calculateMonthlyBudgetSummary(sampleEntries, '2026-10');
+    expect(() =>
+      calculateMonthlySavingsSummary(
+        [{ id: 'savings', name: 'Ahorros', openingBalance: Number.MAX_SAFE_INTEGER }],
+        concepts,
+        sampleEntries,
+        overflowBudget,
+        '2026-10'
+      )
+    ).toThrow(TypeError);
+
+    expect(() =>
+      calculateMonthlyBudgetSummary(
+        [
+          {
+            ...sampleEntries[0]!,
+            id: 'overflow_1',
+            plannedAmount: Number.MAX_SAFE_INTEGER,
+            actualAmount: Number.MAX_SAFE_INTEGER,
+          },
+          {
+            ...sampleEntries[0]!,
+            id: 'overflow_2',
+            plannedAmount: 1,
+            actualAmount: 1,
+          },
+        ],
+        '2026-10'
+      )
+    ).toThrow(TypeError);
+  });
 });

@@ -27,6 +27,16 @@ public struct WidgetTrendPointV2: Codable, Hashable, Sendable, Identifiable {
 
 public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
     public static let supportedSchemaVersion = 2
+    public static let maxSafeInteger = 9_007_199_254_740_991
+    public static let minSafeInteger = -maxSafeInteger
+
+    private static func isSafeSigned(_ value: Int) -> Bool {
+        value >= minSafeInteger && value <= maxSafeInteger
+    }
+
+    private static func isSafeNonNegative(_ value: Int) -> Bool {
+        value >= 0 && value <= maxSafeInteger
+    }
 
     public let schemaVersion: Int
     public let updatedAtIso: String
@@ -55,6 +65,11 @@ public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
     public let totalSavings: Int
     public let pendingItems: [WidgetPendingItemV2]
     public let trend: [WidgetTrendPointV2]
+    public let amountsHidden: Bool?
+
+    public var isAmountsHidden: Bool {
+        amountsHidden ?? false
+    }
 
     /// Fecha de `updatedAtIso`; `distantPast` si no se puede leer (pierde siempre al comparar).
     public var updatedAt: Date {
@@ -66,23 +81,49 @@ public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
         schemaVersion == Self.supportedSchemaVersion
             && WidgetDateParsing.parseIso8601(updatedAtIso) != nil
             && WidgetMonthKey.isValid(monthKey)
+            && Self.isSafeNonNegative(plannedIncome)
+            && Self.isSafeNonNegative(receivedIncome)
+            && Self.isSafeNonNegative(pendingIncome)
+            && Self.isSafeNonNegative(plannedExpenses)
+            && Self.isSafeNonNegative(paidExpenses)
+            && Self.isSafeNonNegative(pendingExpenses)
+            && Self.isSafeSigned(netCashFlow)
             && checklistCompleted >= 0
             && checklistTotal >= 0
             && checklistCompleted <= checklistTotal
+            && Self.isSafeNonNegative(totalDebt)
+            && Self.isSafeNonNegative(initialDebt)
+            && Self.isSafeNonNegative(paidDebtThisMonth)
+            && Self.isSafeSigned(reserveBalance)
+            && Self.isSafeSigned(savingsBalance)
+            && Self.isSafeSigned(otherSavingsBalance)
+            && Self.isSafeSigned(totalSavings)
             && !trend.isEmpty
             && trend.count <= 6
+            && trend.allSatisfy {
+                WidgetMonthKey.isValid($0.monthKey)
+                    && Self.isSafeNonNegative($0.receivedIncome)
+                    && Self.isSafeNonNegative($0.paidExpenses)
+                    && Self.isSafeSigned($0.netCashFlow)
+            }
             && pendingItems.count <= 8
+            && pendingItems.allSatisfy { Self.isSafeNonNegative($0.amount) }
     }
 
     /// Progreso pagado de la deuda: (inicial − restante) / inicial, acotado a 0...1.
     public var debtPaidFraction: Double {
-        guard initialDebt > 0 else { return 0 }
+        guard initialDebt > 0,
+              totalDebt >= 0,
+              Self.isSafeNonNegative(initialDebt),
+              Self.isSafeNonNegative(totalDebt) else {
+            return 0
+        }
         let paid = max(0, initialDebt - totalDebt)
         return min(1, Double(paid) / Double(initialDebt))
     }
 
     /// Sin deudas registradas: no hay base de progreso ni saldo restante.
-    public var hasNoDebts: Bool { initialDebt == 0 && totalDebt == 0 }
+    public var hasNoDebts: Bool { !isAmountsHidden && initialDebt == 0 && totalDebt == 0 }
 
     public var checklistFraction: Double {
         guard checklistTotal > 0 else { return 0 }
@@ -213,6 +254,7 @@ extension WidgetSnapshotV2 {
             WidgetTrendPointV2(monthKey: "2026-08", receivedIncome: 3_800_000, paidExpenses: 3_100_000, netCashFlow: 700_000),
             WidgetTrendPointV2(monthKey: "2026-09", receivedIncome: 4_000_000, paidExpenses: 3_400_000, netCashFlow: 600_000),
             WidgetTrendPointV2(monthKey: "2026-10", receivedIncome: 4_000_000, paidExpenses: 2_920_000, netCashFlow: 1_080_000),
-        ]
+        ],
+        amountsHidden: false
     )
 }

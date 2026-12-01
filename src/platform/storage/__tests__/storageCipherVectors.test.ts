@@ -12,9 +12,12 @@ import {
   aes256CtrTransform,
   bytesToHex,
   decryptStorageValue,
+  ENCRYPTED_PAYLOAD_V2_PREFIX,
   encryptStorageValue,
   expandAes256Key,
   hexToBytes,
+  isEncryptedStoragePayload,
+  isLegacyEncryptedStoragePayload,
   sha256,
   utf8ToBytes,
 } from '../storageCipher';
@@ -68,6 +71,21 @@ describe('aes256CtrTransform (OPT-05)', () => {
     expect(decryptStorageValue(LEGACY_ENVELOPE, TOKEN, PEPPER)).toBe(LEGACY_ENVELOPE_PLAINTEXT);
     const fresh = encryptStorageValue(LEGACY_ENVELOPE_PLAINTEXT, TOKEN, PEPPER);
     expect(decryptStorageValue(fresh, TOKEN, PEPPER)).toBe(LEGACY_ENVELOPE_PLAINTEXT);
+  });
+
+  it('SEC-11: enc:v2 autentica la clave como AAD y rechaza el intercambio entre claves', () => {
+    const keyA = 'firebase:authUser:AIzaTest:[DEFAULT]';
+    const keyB = 'bflow.auth.session.v1';
+    const envelope = encryptStorageValue(LEGACY_ENVELOPE_PLAINTEXT, TOKEN, PEPPER, keyA);
+
+    expect(envelope.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX)).toBe(true);
+    expect(isEncryptedStoragePayload(envelope)).toBe(true);
+    expect(isLegacyEncryptedStoragePayload(envelope)).toBe(false);
+    expect(envelope).not.toContain(keyA);
+
+    expect(decryptStorageValue(envelope, TOKEN, PEPPER, keyA)).toBe(LEGACY_ENVELOPE_PLAINTEXT);
+    expect(decryptStorageValue(envelope, TOKEN, PEPPER, keyB)).toBeNull();
+    expect(decryptStorageValue(envelope, TOKEN, PEPPER)).toBeNull();
   });
 
   it('no altera la entrada ni el contador inicial', () => {

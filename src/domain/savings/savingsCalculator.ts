@@ -119,9 +119,11 @@ export function calculateMonthlySavingsSummary(
     : 0;
 
   const reserveOpening = reserveBucket?.openingBalance ?? 0;
-  const reserveCurrentBalance = hasReserveBucket ? reserveOpening + paidContributionsThisMonth : 0;
+  const reserveCurrentBalance = hasReserveBucket
+    ? sumMoneyIntegers([reserveOpening, paidContributionsThisMonth])
+    : 0;
   const reserveProjectedBalanceIfAllPaid = hasReserveBucket
-    ? reserveCurrentBalance + pendingContributionsThisMonth
+    ? sumMoneyIntegers([reserveCurrentBalance, pendingContributionsThisMonth])
     : 0;
 
   // Also include any explicit expense contributions linked directly to the 'savings' bucket
@@ -140,13 +142,13 @@ export function calculateMonthlySavingsSummary(
 
   const savingsOpening = savingsBucket?.openingBalance ?? 0;
   const savingsCurrentBalance = hasSavingsBucket
-    ? savingsOpening + budgetSummary.netCashFlow + directSavingsPaid
+    ? sumMoneyIntegers([savingsOpening, budgetSummary.netCashFlow, directSavingsPaid])
     : 0;
   const savingsProjectedAfterPendingExpenses = hasSavingsBucket
-    ? savingsCurrentBalance - budgetSummary.pendingExpenses
+    ? sumMoneyIntegers([savingsCurrentBalance, -budgetSummary.pendingExpenses])
     : 0;
   const savingsProjectedFullMonthBalance = hasSavingsBucket
-    ? savingsOpening + budgetSummary.projectedNetFlow + directSavingsPaid
+    ? sumMoneyIntegers([savingsOpening, budgetSummary.projectedNetFlow, directSavingsPaid])
     : 0;
 
   const extraBuckets = buckets.filter(
@@ -165,7 +167,7 @@ export function calculateMonthlySavingsSummary(
     const cbPending = sumMoneyIntegers(
       cbEntries.filter((e) => e.status === 'pending').map((e) => e.plannedAmount)
     );
-    const cbCurrentBalance = cb.openingBalance + cbPaid;
+    const cbCurrentBalance = sumMoneyIntegers([cb.openingBalance, cbPaid]);
 
     return {
       id: cb.id,
@@ -175,7 +177,7 @@ export function calculateMonthlySavingsSummary(
       paidContributionsThisMonth: cbPaid,
       pendingContributionsThisMonth: cbPending,
       currentBalance: cbCurrentBalance,
-      projectedBalanceIfAllPaid: cbCurrentBalance + cbPending,
+      projectedBalanceIfAllPaid: sumMoneyIntegers([cbCurrentBalance, cbPending]),
       contributingEntries: cbEntries.map((e) => ({
         entryId: e.id,
         conceptId: e.conceptId,
@@ -191,11 +193,16 @@ export function calculateMonthlySavingsSummary(
     customBuckets.map((cb) => cb.projectedBalanceIfAllPaid)
   );
 
-  const totalCurrentSavings = reserveCurrentBalance + savingsCurrentBalance + customBucketsTotal;
-  const totalProjectedAfterPendingExpenses =
-    reserveProjectedBalanceIfAllPaid +
-    savingsProjectedAfterPendingExpenses +
-    customBucketsProjectedTotal;
+  const totalCurrentSavings = sumMoneyIntegers([
+    reserveCurrentBalance,
+    savingsCurrentBalance,
+    customBucketsTotal,
+  ]);
+  const totalProjectedAfterPendingExpenses = sumMoneyIntegers([
+    reserveProjectedBalanceIfAllPaid,
+    savingsProjectedAfterPendingExpenses,
+    customBucketsProjectedTotal,
+  ]);
 
   const reserveSummary: ReserveBucketSummary = {
     bucketId: reserveBucketId,

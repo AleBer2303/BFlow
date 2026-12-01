@@ -640,6 +640,21 @@ export class InMemoryBudgetRepository implements BudgetRepository {
     this.savingsBucketsByMonth.set(newStartMonthKey, ensureStandardSavingsBuckets([]));
   }
 
+  async deleteAllUserCloudData(uid: string): Promise<void> {
+    this.concepts.clear();
+    this.entries.clear();
+    this.debtsByMonth.clear();
+    this.debtPayments.clear();
+    this.savingsBucketsByMonth.clear();
+    this.snapshots.clear();
+    this.financialAccounts.clear();
+    this.provisionPlan = { ...EMPTY_PROVISION_PLAN, items: [] };
+    this.onboardedUsers.delete(uid);
+    this.resetUsers.delete(uid);
+    this.activeMonthByUser.delete(uid);
+    this.profilesByUser.delete(uid);
+  }
+
   async deleteEntryCompletely(_uid: string, entryId: string): Promise<void> {
     this.entries.delete(entryId);
     for (const [id, dp] of this.debtPayments.entries()) {

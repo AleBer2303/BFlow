@@ -11,10 +11,14 @@
  */
 
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   browserLocalPersistence,
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   setPersistence,
   signInWithCredential,
@@ -26,7 +30,9 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Platform } from 'react-native';
+import { z } from 'zod';
 import { getFirebaseAuth, getFirebaseDb } from '../../data/firebase/firebaseConfig';
+import { FirestoreBudgetRepository } from '../../data/repositories/firestoreBudgetRepository';
 import { stripUndefinedFields } from '../../data/mappers/firestoreSchemas';
 import { describeUnmetPasswordRule } from '../../domain/auth/passwordPolicy';
 import { toBogotaMonthKey } from '../../domain/date/monthKey';
@@ -99,7 +105,32 @@ export const PROFILE_FINANCIAL_GOAL_MAX_LENGTH = 240;
 const SESSION_STORAGE_KEY = 'bflow.auth.session.v1';
 const LAST_LOGIN_THROTTLE_MS = 24 * 60 * 60 * 1000;
 
+const persistedSessionSchema = z.object({
+  uid: z.string().trim().min(1).max(128),
+  email: z.string().max(320).nullable().optional().default(null),
+  displayName: z.string().max(PROFILE_DISPLAY_NAME_MAX_LENGTH).nullable().optional().default(null),
+  phone: z.string().max(64).optional(),
+  financialGoal: z.string().max(PROFILE_FINANCIAL_GOAL_MAX_LENGTH).optional(),
+  photoUrl: z.unknown().optional(),
+  authProvider: z.enum(['password', 'google.com', 'local']).optional(),
+  createdAt: z.string().max(64).optional(),
+  lastLoginAt: z.string().max(64).optional(),
+  activeMonthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  emailVerified: z.boolean().optional(),
+  emailVerificationRequired: z.boolean().optional(),
+  provider: z.enum(['firebase', 'local-demo']),
+});
+
 const profileSyncInFlightByUid = new Map<string, Promise<BFlowAuthUser>>();
+const signOutCleanupCallbacks = new Set<() => void>();
+
+/** Registers a synchronous cleanup callback executed on `signOutCurrentUser` (avoids circular imports). */
+export function registerSignOutCleanup(callback: () => void): () => void {
+  signOutCleanupCallbacks.add(callback);
+  return () => {
+    signOutCleanupCallbacks.delete(callback);
+  };
+}
 
 function isWithinLast24Hours(isoTimestamp: string | undefined, nowMs = Date.now()): boolean {
   if (!isoTimestamp || typeof isoTimestamp !== 'string') return false;
@@ -126,10 +157,21 @@ export function savePersistedSession(user: BFlowAuthUser | null): void {
 
 export function loadPersistedSession(): BFlowAuthUser | null {
   try {
-    const user = persistentStorage.getItem<BFlowAuthUser>(SESSION_STORAGE_KEY);
-    if (user && typeof user.uid === 'string') {
-      return user;
+    const raw = persistentStorage.getItem<unknown>(SESSION_STORAGE_KEY);
+    if (raw === null) {
+      return null;
     }
+    const parsed = persistedSessionSchema.safeParse(raw);
+    if (!parsed.success) {
+      persistentStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    const { photoUrl: rawPhotoUrl, ...rest } = parsed.data;
+    const sanitizedPhotoUrl = sanitizeProfilePhotoUrl(rawPhotoUrl);
+    return {
+      ...rest,
+      ...(sanitizedPhotoUrl !== undefined ? { photoUrl: sanitizedPhotoUrl } : null),
+    };
   } catch {
     // Ignore storage parse errors
   }
@@ -396,40 +438,66 @@ async function syncUserProfileDocument(
   return runSync;
 }
 
+const AUTH_ERROR_MESSAGES: ReadonlyArray<{ codes: readonly string[]; message: string }> = [
+  {
+    codes: ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'],
+    message: 'Correo o contraseña incorrectos. Verifica tus datos e intenta de nuevo.',
+  },
+  {
+    codes: ['auth/email-already-in-use'],
+    message: 'Ya existe una cuenta con este correo. Inicia sesión en su lugar.',
+  },
+  {
+    codes: ['auth/invalid-email'],
+    message: 'El formato del correo electrónico no es válido.',
+  },
+  {
+    codes: ['auth/weak-password', 'auth/password-does-not-meet-requirements'],
+    message: 'La contraseña no cumple los requisitos de seguridad. Revisa la lista e intenta de nuevo.',
+  },
+  {
+    codes: ['auth/network-request-failed'],
+    message: 'Error de conexión. Revisa tu internet e intenta nuevamente.',
+  },
+  {
+    codes: ['auth/too-many-requests'],
+    message: 'Demasiados intentos fallidos. Por seguridad, espera un momento antes de reintentar.',
+  },
+  {
+    codes: ['auth/requires-recent-login'],
+    message: 'Por seguridad, cierra sesión, vuelve a entrar y repite la acción.',
+  },
+  {
+    codes: ['auth/user-token-expired'],
+    message: 'Tu sesión venció. Inicia sesión de nuevo.',
+  },
+  {
+    codes: ['auth/operation-not-allowed'],
+    message: 'Esta acción no está habilitada en el proyecto de Firebase.',
+  },
+  {
+    codes: ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'],
+    message: 'Se canceló la verificación con Google. Inténtalo de nuevo.',
+  },
+];
+
 export function formatAuthError(err: unknown, fallbackMessage: string): string {
   if (!(err instanceof Error)) {
     return fallbackMessage;
   }
   const msg = err.message || '';
-  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-    return 'Correo o contraseña incorrectos. Verifica tus datos e intenta de nuevo.';
+  const rawCode = (err as { code?: unknown }).code;
+  const code = typeof rawCode === 'string' ? rawCode : '';
+
+  for (const entry of AUTH_ERROR_MESSAGES) {
+    if (entry.codes.some((candidate) => code === candidate || msg.includes(candidate))) {
+      return entry.message;
+    }
   }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'Ya existe una cuenta con este correo. Inicia sesión en su lugar.';
-  }
-  if (msg.includes('auth/invalid-email')) {
-    return 'El formato del correo electrónico no es válido.';
-  }
-  if (
-    msg.includes('auth/weak-password') ||
-    msg.includes('auth/password-does-not-meet-requirements')
-  ) {
-    return 'La contraseña no cumple los requisitos de seguridad. Revisa la lista e intenta de nuevo.';
-  }
-  if (msg.includes('auth/network-request-failed')) {
-    return 'Error de conexión. Revisa tu internet e intenta nuevamente.';
-  }
-  if (msg.includes('auth/too-many-requests')) {
-    return 'Demasiados intentos fallidos. Por seguridad, espera un momento antes de reintentar.';
-  }
-  if (msg.includes('auth/requires-recent-login')) {
-    return 'Por seguridad, cierra sesión, vuelve a entrar y repite la acción.';
-  }
-  if (msg.includes('auth/user-token-expired')) {
-    return 'Tu sesión venció. Inicia sesión de nuevo.';
-  }
-  if (msg.includes('auth/operation-not-allowed')) {
-    return 'Esta acción no está habilitada en el proyecto de Firebase.';
+
+  // Nunca exponer detalles crudos de códigos Firebase auth/* sin mapear (SEC-06).
+  if (code.startsWith('auth/') || /\bauth\/[a-z0-9-]+/i.test(msg)) {
+    return fallbackMessage;
   }
   return msg || fallbackMessage;
 }
@@ -542,7 +610,84 @@ export async function signInWithGoogle(idToken?: string): Promise<BFlowAuthUser>
   );
 }
 
+export interface DeleteCurrentUserOptions {
+  currentPassword?: string;
+  googleIdToken?: string;
+  deleteCloudData?: (uid: string) => Promise<void>;
+}
+
+/**
+ * Re-authenticates the active Firebase user, deletes all Cloud Firestore data under
+ * `users/{uid}` while `request.auth.uid == uid` is still valid, deletes the Firebase Auth
+ * account, and invokes registered sign-out cleanup callbacks.
+ */
+export async function reauthenticateAndDeleteCurrentUser(
+  options: DeleteCurrentUserOptions = {}
+): Promise<void> {
+  const auth = getFirebaseAuth();
+  const firebaseUser = auth.currentUser;
+  if (!firebaseUser) {
+    throw new Error('Inicia sesión de nuevo para eliminar tu cuenta.');
+  }
+
+  const provider = resolveAuthProvider(firebaseUser);
+  if (provider === 'password') {
+    if (!options.currentPassword) {
+      throw new Error('Escribe tu contraseña actual para confirmar la eliminación.');
+    }
+    if (!firebaseUser.email) {
+      throw new Error('Inicia sesión de nuevo para eliminar tu cuenta.');
+    }
+    const accountEmail = firebaseUser.email;
+    const currentPassword = options.currentPassword;
+    await runPasswordAttempt(
+      'reauth_delete_account',
+      'La contraseña actual no es correcta.',
+      () =>
+        reauthenticateWithCredential(
+          firebaseUser,
+          EmailAuthProvider.credential(accountEmail, currentPassword)
+        )
+    );
+  } else if (options.googleIdToken) {
+    await reauthenticateWithCredential(
+      firebaseUser,
+      GoogleAuthProvider.credential(options.googleIdToken)
+    );
+  } else if (Platform.OS === 'web') {
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    await reauthenticateWithPopup(firebaseUser, googleProvider);
+  } else {
+    throw new Error(
+      'Para eliminar tu cuenta de Google desde este dispositivo, inicia sesión nuevamente desde la versión web.'
+    );
+  }
+
+  const deleteCloud =
+    options.deleteCloudData ??
+    ((uid: string) => new FirestoreBudgetRepository().deleteAllUserCloudData(uid));
+  await deleteCloud(firebaseUser.uid);
+
+  await deleteUser(firebaseUser);
+
+  for (const cleanup of signOutCleanupCallbacks) {
+    try {
+      cleanup();
+    } catch {
+      // Ignore cleanup callback errors
+    }
+  }
+}
+
 export async function signOutCurrentUser(): Promise<void> {
+  for (const cleanup of signOutCleanupCallbacks) {
+    try {
+      cleanup();
+    } catch {
+      // Ignore cleanup callback errors
+    }
+  }
   const persistedUser = loadPersistedSession();
   savePersistedSession(null);
   if (persistedUser?.uid) {

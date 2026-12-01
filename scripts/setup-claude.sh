@@ -16,10 +16,10 @@ is_link() {
   local path="$1"
   if [ "$IS_WIN" = 1 ]; then
     local win_path
-    win_path="$(cygpath -w "$PWD/$path" 2>/dev/null || echo "$path")"
+    win_path="$(cygpath -w "$PWD/$path" 2>/dev/null || printf '%s' "$path")"
     if command -v powershell.exe >/dev/null 2>&1; then
-      powershell.exe -NoProfile -NonInteractive -Command \
-        "if ((Get-Item -LiteralPath '$win_path' -Force -ErrorAction SilentlyContinue).LinkType) { exit 0 } else { exit 1 }" >/dev/null 2>&1
+      BFLOW_WIN_PATH="$win_path" powershell.exe -NoProfile -NonInteractive -Command \
+        'if ((Get-Item -LiteralPath $env:BFLOW_WIN_PATH -Force -ErrorAction SilentlyContinue).LinkType) { exit 0 } else { exit 1 }' >/dev/null 2>&1
     else
       local win_dir
       win_dir="$(cygpath -w "$PWD/$(dirname "$path")" 2>/dev/null || dirname "$path")"
@@ -48,8 +48,8 @@ link() {
     win_path="$(cygpath -w "$PWD/$path")"
     win_target="$(cygpath -w "$PWD/$target")"
     if command -v powershell.exe >/dev/null 2>&1; then
-      powershell.exe -NoProfile -NonInteractive -Command \
-        "try { \$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path '$win_path' -Target '$win_target' -Force | Out-Null } catch { Write-Error \$_.Exception.Message; exit 1 }"
+      BFLOW_WIN_PATH="$win_path" BFLOW_WIN_TARGET="$win_target" powershell.exe -NoProfile -NonInteractive -Command \
+        'try { $ErrorActionPreference = "Stop"; New-Item -ItemType Junction -Path $env:BFLOW_WIN_PATH -Target $env:BFLOW_WIN_TARGET -Force | Out-Null } catch { Write-Error $_.Exception.Message; exit 1 }'
     else
       cmd //c mklink //J "$win_path" "$win_target" >/dev/null
     fi

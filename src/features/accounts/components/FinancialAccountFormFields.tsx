@@ -23,6 +23,7 @@ import {
   extractDigits,
   formatGroupedIntegerInput,
   isValidAccountDay,
+  isValidSingleMoneyAmount,
   parseDigitsInput,
   type DebitAccountKind,
   type FinancialAccount,
@@ -94,8 +95,9 @@ export const FinancialAccountFormFields = React.memo(function FinancialAccountFo
   const creditPreview = useMemo(() => {
     if (!isCredit) return null;
     const limit = parseAmount(creditLimit);
-    if (!Number.isSafeInteger(limit) || limit <= 0) return null;
+    if (!isValidSingleMoneyAmount(limit)) return null;
     const owed = parseAmount(balance);
+    if (!isValidSingleMoneyAmount(owed, { allowZero: true })) return null;
     const available = Math.max(0, limit - owed);
     const usedPercent = Math.min(100, Math.round((owed / limit) * 1000) / 10);
     return { available, usedPercent };
@@ -116,7 +118,7 @@ export const FinancialAccountFormFields = React.memo(function FinancialAccountFo
       return;
     }
     const parsedBalance = parseAmount(balance);
-    if (!Number.isSafeInteger(parsedBalance)) {
+    if (!isValidSingleMoneyAmount(parsedBalance, { allowZero: true })) {
       setError(isCredit ? 'Ingresa un valor pendiente válido.' : 'Ingresa un saldo válido.');
       return;
     }
@@ -135,7 +137,7 @@ export const FinancialAccountFormFields = React.memo(function FinancialAccountFo
     }
 
     const parsedLimit = parseAmount(creditLimit);
-    if (!Number.isSafeInteger(parsedLimit) || parsedLimit <= 0) {
+    if (!isValidSingleMoneyAmount(parsedLimit)) {
       setError('Ingresa el cupo total de la tarjeta.');
       return;
     }

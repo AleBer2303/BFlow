@@ -68,3 +68,19 @@ Al ejecutar `signOutCurrentUser()`, `clearWorkspaceSession()` o `resetFullAccoun
 - **Confidencialidad e integridad en reposo en las 3 plataformas:** ni `expo-sqlite/kv-store` en iOS/Android ni `localStorage` en Web almacenan JSON ni tokens JWT en texto plano; toda inspección externa observa únicamente sobres `enc:v1:...`.
 - **Cero impacto en UX ni en el arranque en frío:** la lectura síncrona de `SecureStore.getItem` + descifrado AES-256 en memoria toma `< 2 ms`, preservando la hidratación instantánea en el frame 0.
 - **Regla de arquitectura verificada en CI:** `scripts/lint-check.mjs` prohíbe importar `expo-secure-store` fuera de archivos `.native.ts`.
+
+---
+
+## 4. Enmienda SEC-11 (Diciembre 2026): AAD por clave (`enc:v2:`), `WHEN_UNLOCKED` y exclusión de respaldos
+
+Para cerrar el hallazgo `SEC-11` de la auditoría integral de seguridad:
+
+1. **Autenticación de clave como AAD (`enc:v2:`):**
+   - `storageCipher.ts` incorpora el sobre `enc:v2:<ivHex>:<cipherHex>:<macHex>` donde el HMAC-SHA256 autentica `enc:v2:<keyByteLen>:<associatedKey>:<ivHex>:<cipherHex>`. Esto impide intercambiar o trasplantar textos cifrados entre claves distintas (por ejemplo, de una preferencia no sensible a la sesión o caché de cuenta).
+   - `persistentStorageAdapter.ts` y `authPersistence.native.ts` leen de forma retrocompatible los sobres `enc:v1:` y los migran automáticamente en sitio a `enc:v2:` en la primera lectura.
+2. **Accesibilidad `WHEN_UNLOCKED_THIS_DEVICE_ONLY` y serialización de borrados:**
+   - Tanto `storageBackend.native.ts` como `authPersistence.native.ts` migran las nuevas escrituras y lecturas en `expo-secure-store` de `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` a `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (con fallback único de lectura y migración desde el nivel previo para no perder sesiones existentes).
+   - Las eliminaciones asíncronas (`deleteItemAsync`) y escrituras inmediatas se serializan por clave con un contador de generación para evitar que un borrado en vuelo elimine un valor recién escrito.
+3. **Exclusión de copias de seguridad móviles:**
+   - Android declara `"allowBackup": false` en [`app.json`](../../app.json) (`android:allowBackup="false"` vía Expo CNG).
+   - iOS excluye `Documents/SQLite` de copias de seguridad de iCloud/iTunes mediante el config plugin [`plugins/withIosExcludeSqliteBackup.js`](../../plugins/withIosExcludeSqliteBackup.js) (`URLResourceValues.isExcludedFromBackup = true`).

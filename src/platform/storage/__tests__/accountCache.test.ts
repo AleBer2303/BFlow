@@ -81,12 +81,13 @@ describe('accountCache', () => {
   it('persists account data inside an AES-256 encrypted versioned envelope and survives resetting the in-memory Map', () => {
     savePersistedAccount(uid, mockAccount, '2026-11-10T15:00:00.000Z');
 
-    const rawStored = disk.get(getAccountCacheKey(uid));
+    const cacheKey = getAccountCacheKey(uid);
+    const rawStored = disk.get(cacheKey);
     expect(rawStored).toBeDefined();
     expect(isEncryptedStoragePayload(rawStored!)).toBe(true);
     expect(rawStored).not.toContain('2026-10');
 
-    const decryptedJson = decryptRawStringFromStorage(rawStored!);
+    const decryptedJson = decryptRawStringFromStorage(rawStored!, cacheKey);
     expect(decryptedJson).not.toBeNull();
     const parsedEnvelope = JSON.parse(decryptedJson!) as PersistedAccountEnvelope;
     expect(parsedEnvelope).toEqual({
@@ -356,5 +357,24 @@ describe('accountCache', () => {
     clearPersistedAccount(uid);
     savePersistedAccount(uid, mockAccount);
     expect(loadPersistedAccount(uid)?.historySyncedAt).toBeUndefined();
+  });
+
+  it('SEC-03: never inherits pendingSaveEntry.dataRevision across different users', () => {
+    jest.useFakeTimers();
+    try {
+      schedulePersistedAccountSave('uid_user_a', mockAccount, 200, 'rev_user_a');
+      schedulePersistedAccountSave('uid_user_b', { ...mockAccount, activeMonthKey: '2026-11' }, 200);
+      flushPendingPersistedAccount();
+      __resetMemoryCacheForTests();
+
+      const envelopeB = loadPersistedAccountEnvelope('uid_user_b');
+      expect(envelopeB?.uid).toBe('uid_user_b');
+      expect(envelopeB?.dataRevision).toBeUndefined();
+      expect(envelopeB?.data.dataRevision).toBeUndefined();
+    } finally {
+      clearPersistedAccount('uid_user_a');
+      clearPersistedAccount('uid_user_b');
+      jest.useRealTimers();
+    }
   });
 });

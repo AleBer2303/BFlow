@@ -166,6 +166,7 @@ function loadNativeBackend(initial?: { sqlite?: Record<string, string> }): Nativ
   jest.isolateModules(() => {
     jest.doMock('expo-secure-store', () => ({
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+      WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
       getItem: (key: string) => {
         if (secureStore.failReads) throw new Error('Keystore unavailable');
         return keychain.get(key) ?? null;
@@ -324,6 +325,74 @@ describe('storageBackend.native: token del dispositivo fail-closed', () => {
       __setStorageBackendForTests(null);
       persistentStorage.clear();
     }
+  });
+
+  it('SEC-11: usa WHEN_UNLOCKED_THIS_DEVICE_ONLY, migra una vez desde AFTER_FIRST_UNLOCK y serializa borrados', async () => {
+    const byAccessibility = new Map<number, Map<string, string>>([
+      [1, new Map([[DEVICE_SECRET_TOKEN_KEY, SAMPLE_TOKEN]])],
+      [2, new Map()],
+    ]);
+    let resolveDelete: (() => void) | null = null;
+    const seenReadLevels: Array<number | undefined> = [];
+    const seenWriteLevels: Array<number | undefined> = [];
+    let backend: RawStorageBackend | null = null;
+    let waitQueue: (() => Promise<void>) | null = null;
+
+    jest.isolateModules(() => {
+      jest.doMock('expo-secure-store', () => ({
+        AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
+        getItem: (key: string, opts?: { keychainAccessible?: number }) => {
+          seenReadLevels.push(opts?.keychainAccessible);
+          const bucket = byAccessibility.get(opts?.keychainAccessible ?? 2);
+          return bucket?.get(key) ?? null;
+        },
+        setItem: (key: string, value: string, opts?: { keychainAccessible?: number }) => {
+          seenWriteLevels.push(opts?.keychainAccessible);
+          const level = opts?.keychainAccessible ?? 2;
+          if (!byAccessibility.has(level)) byAccessibility.set(level, new Map());
+          byAccessibility.get(level)!.set(key, value);
+        },
+        deleteItemAsync: (key: string, opts?: { keychainAccessible?: number }) =>
+          new Promise<void>((resolve) => {
+            resolveDelete = () => {
+              byAccessibility.get(opts?.keychainAccessible ?? 2)?.delete(key);
+              resolve();
+            };
+          }),
+      }));
+      jest.doMock('expo-sqlite/kv-store', () => ({
+        Storage: {
+          getItemSync: () => null,
+          setItemSync: () => {},
+          removeItemSync: () => true,
+          clearSync: () => true,
+        },
+      }));
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../storageBackend.native') as {
+        storageBackend: RawStorageBackend;
+        __waitForSecureStoreQueueForTests: () => Promise<void>;
+      };
+      backend = mod.storageBackend;
+      waitQueue = mod.__waitForSecureStoreQueueForTests;
+    });
+
+    // 1. Fallback único desde AFTER_FIRST_UNLOCK (1) y migración a WHEN_UNLOCKED (2)
+    expect(backend!.getItem(DEVICE_SECRET_TOKEN_KEY)).toBe(SAMPLE_TOKEN);
+    expect(seenReadLevels).toEqual([2, 1]);
+    expect(seenWriteLevels).toContain(2);
+    expect(byAccessibility.get(2)?.get(DEVICE_SECRET_TOKEN_KEY)).toBe(SAMPLE_TOKEN);
+
+    // 2. Carrera removeItem + setItem inmediato: deleteItemAsync pendiente no debe borrar el valor nuevo
+    backend!.removeItem(DEVICE_SECRET_TOKEN_KEY);
+    backend!.setItem(DEVICE_SECRET_TOKEN_KEY, 'new_token_after_remove_0000000000000000');
+    expect(resolveDelete).toBeNull();
+    await waitQueue!();
+    expect(byAccessibility.get(2)?.get(DEVICE_SECRET_TOKEN_KEY)).toBe(
+      'new_token_after_remove_0000000000000000'
+    );
   });
 });
 

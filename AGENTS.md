@@ -40,7 +40,7 @@ En cada tarea o cambio, opera coordinando estos 6 roles:
 1. **Architect (`Architect`):** Valida contratos de dominio en `src/domain/`, invariantes contables del Excel, consumo de lecturas/escrituras en Firestore Spark y aislamiento Modo A / Modo B.
 2. **UI Builder (`UI Builder`):** Traduce pantallas de `DESIGN.md` a componentes React Native que se ven correctos en las tres pieles: Apple Liquid Glass (iOS 26), Material 3 (Android) y sistema plano (Web). Soporte Dynamic Type, modo oscuro y claro, layout responsive de 320 pt a escritorio, áreas táctiles mínimas de `44pt` (`48dp` en Android), haptics calibrados y animaciones a 60/120 fps.
 3. **QA Engineer (`QA Engineer` — OBLIGATORIO tras cada cambio):** Ejecuta y amplía la pirámide de tests (unitarios de dominio, golden tests del Excel, componentes con RNTL, reglas de Firestore en emulador, contratos de `WidgetSnapshot`). **Tiene poder de veto si falta cobertura o un test falla.**
-4. **DevOps (`DevOps`):** Mantiene los workflows de GitHub Actions (`ci.yml`, `build-ios.yml`, `e2e.yml`), optimizando minutos de runners macOS/Linux y empaquetando el `.ipa` sin firmar listo para `iloader`.
+4. **DevOps (`DevOps`):** Mantiene los workflows de GitHub Actions (`ci.yml`, `build-ios.yml`, `build-android.yml`, `_reusable-build-*.yml`, `e2e.yml`, `release.yml`) con Actions fijadas a SHA-40 y privilegio mínimo (ADR 0042), optimizando minutos de runners macOS/Linux, firmando el release Android bajo `production-release` y empaquetando el `.ipa` sin firmar listo para `iloader`.
 5. **Reviewer (`Reviewer`):** Verifica cumplimiento de `AGENTS.md`, ausencia de valores hardcodeados de diseño, ausencia de secretos en el repositorio y paridad con el Excel.
 6. **Documentation Expert (`Documentation Expert`):** Vela por la sincronización en tiempo real entre código y documentación, aplicando estándares Docs-as-Code, marco Diátaxis y registro riguroso de decisiones técnicas (ADRs).
 
@@ -50,12 +50,13 @@ En cada tarea o cambio, opera coordinando estos 6 roles:
 
 Ningún cambio, feature o corrección se considera terminado si no cumple **TODOS** estos puntos:
 1. `npm run typecheck` (`tsc --noEmit`) pasa con **0 errores**.
-2. `npm run lint` (`node scripts/lint-check.mjs`) pasa con **0 errores**.
-3. **Todo cambio en `src/` incluye tests nuevos o actualizados** que cubran los casos felices y bordes (`node scripts/check-src-tests-guard.mjs`).
-4. `npm test` pasa al 100%, manteniendo la cobertura en `src/domain/` **≥ 90%** (sentencias y líneas).
-5. La funcionalidad opera sin errores tanto en **Modo A (Expo Go / Web)** como en el contrato tipado de **Modo B (`.ipa`)**.
-6. **Toda modificación arquitectónica, de esquema o funcional actualiza su documentación asociada** (ver Sección 5).
-7. **Todo cambio de interfaz funciona en las tres pieles (iOS, Android, Web) y en todos los anchos** (ver Sección 7): tests funcionales por piel en verde y revisión con `npm run web:demo`.
+2. `npm run lint` (`node scripts/lint-check.mjs && node scripts/docs-link-guard.mjs`) pasa con **0 errores**.
+3. `npm run test:scripts` pasa con **0 errores** (guardias de workflows, SHA-40, firma Android, worklets, release y enlaces Markdown).
+4. **Todo cambio en `src/` incluye tests nuevos o actualizados** que cubran los casos felices y bordes (`node scripts/check-src-tests-guard.mjs`, fail-closed en PRs hacia `main`).
+5. `npm test` pasa al 100%, manteniendo la cobertura en `src/domain/` **≥ 90%** (sentencias y líneas).
+6. La funcionalidad opera sin errores tanto en **Modo A (Expo Go / Web)** como en el contrato tipado de **Modo B (`.ipa`)**.
+7. **Toda modificación arquitectónica, de esquema o funcional actualiza su documentación asociada** (ver Sección 5).
+8. **Todo cambio de interfaz funciona en las tres pieles (iOS, Android, Web) y en todos los anchos** (ver Sección 7): tests funcionales por piel en verde y revisión con `npm run web:demo`.
 
 ---
 
@@ -146,3 +147,23 @@ BFlow se entrega en tres plataformas con **una piel cada una**: iOS (Liquid Glas
 ### 7.7. Cuándo hace falta un ADR
 
 Además de la Sección 5.2: añadir o quitar una piel, cambiar el material o el patrón de navegación de una piel, cambiar los breakpoints o los topes de columna, y sustituir una visualización en una plataforma (como la curva vectorial de Web).
+
+---
+
+## 8. Flujo de Ramas, Commits, Push a `main` y Releases (ADR 0023, 0029 y 0042)
+
+1. **Ramas de trabajo:** Todo cambio se desarrolla en una rama dedicada (`feat/*`, `fix/*`, `sec/*`, `ci/*`, `chore/*`) desde `develop` (o `security-audit` durante remediaciones). Nunca desarrollar directamente sobre `main`.
+2. **Commits y verificación previa obligatoria:**
+   - Mensajes descriptivos en formato Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `ci(scope): ...`, `docs(scope): ...`).
+   - Prohibido incluir secretos, `.env`, `*.keystore` o `*.jks`.
+   - Antes de hacer `push`, ejecutar en local: `npm run test:scripts`, `npm run typecheck`, `npm run lint` y `npm test`.
+   - En Pull Requests hacia `main`, `ci.yml` ejecuta `scripts/check-src-tests-guard.mjs` en modo **fail-closed**: si se modificó `src/` sin tests, el PR falla (solo omisible con `[skip-test-guard]` en el mensaje del commit cuando esté justificado).
+3. **Integración a `main` (qué ocurre al hacer `push` o merge a `main`):**
+   - `ci.yml` corre la puerta de calidad completa en Linux.
+   - Si el cambio toca código (fuera de `docs/**` y `*.md`), se disparan automáticamente `build-ios.yml` (`BFlow-unsigned.ipa`) y `build-android.yml` (`BFlow-test.apk` y `BFlow.aab` firmados con la keystore de producción bajo el GitHub Environment `production-release`, restringido a `main` y tags `v*`).
+   - Los commits exclusivos de documentación (`docs/**`, `*.md`) no disparan compilaciones nativas (`paths-ignore`).
+   - Si `production-release` tiene *Required reviewers*, el job `build-android` esperará aprobación manual en GitHub Actions antes de acceder a los secretos de firma.
+   - **Nota sobre `workflow_dispatch`:** ejecutar `build-android.yml` manualmente desde una rama distinta a `main` o un tag que no cumpla `v*` será rechazado por la regla de despliegue del environment `production-release`.
+4. **Releases versionados (`vX.Y.Z`):**
+   - No editar versiones ni crear tags `v*` a mano en `main`.
+   - Lanzar desde GitHub: **Actions → Release → Run workflow** sobre la rama `main` (`patch | minor | major`, opcionalmente `dry_run: true`). `release.yml` pasa el quality gate, incrementa versiones y `versionCode`, crea el tag `vX.Y.Z`, compila iOS + Android firmado (`_reusable-build-*.yml` con `contents: read`) y publica el GitHub Release único con los tres binarios.

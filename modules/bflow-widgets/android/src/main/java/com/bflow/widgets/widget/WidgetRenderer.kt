@@ -106,8 +106,8 @@ internal object WidgetRenderer {
 
   fun update(context: Context, kind: WidgetKind, manager: AppWidgetManager, appWidgetIds: IntArray) {
     val store = WidgetStore.get(context)
-    val snapshot = store.readSnapshot()
     val canRefresh = store.hasAuth()
+    val snapshot = if (canRefresh) store.readSnapshot() else null
     val now = System.currentTimeMillis()
     for (appWidgetId in appWidgetIds) {
       val size = sizeOf(manager, appWidgetId, kind)
@@ -352,7 +352,10 @@ internal object WidgetRenderer {
       )
       views.setTextViewText(PENDING_NAMES[index], item.name)
       // El signo repite el tipo: "+$ 250.000" por recibir, "-$ 250.000" por pagar.
-      views.setTextViewText(PENDING_AMOUNTS[index], if (isIncome) "+$formatted" else "-$formatted")
+      views.setTextViewText(
+        PENDING_AMOUNTS[index],
+        if (s.amountsHidden) formatted else if (isIncome) "+$formatted" else "-$formatted",
+      )
       views.setContentDescription(
         PENDING_ROWS[index],
         context.getString(
@@ -378,7 +381,7 @@ internal object WidgetRenderer {
   // ---- DebtSmallView / DebtMediumView -------------------------------------------------------
 
   private fun bindDebt(context: Context, views: RemoteViews, s: WidgetSnapshot, medium: Boolean) {
-    val hasNoDebts = s.initialDebt == 0L && s.totalDebt == 0L
+    val hasNoDebts = !s.amountsHidden && s.initialDebt == 0L && s.totalDebt == 0L
     views.setViewVisibility(R.id.debt_active, if (hasNoDebts) View.GONE else View.VISIBLE)
     views.setViewVisibility(R.id.debt_spacer, if (hasNoDebts) View.GONE else View.VISIBLE)
     views.setViewVisibility(R.id.debt_progress_block, if (hasNoDebts) View.GONE else View.VISIBLE)
@@ -478,14 +481,16 @@ internal object WidgetRenderer {
   private fun flowColor(amount: Long): Int = if (amount < 0L) R.color.bflow_widget_expense else R.color.bflow_widget_income
 
   private fun money(s: WidgetSnapshot, amount: Long): String =
-    WidgetFormat.formatCurrency(amount, s.currencySymbol, s.thousandsSeparator)
+    if (s.amountsHidden) "${s.currencySymbol} ••••••" else WidgetFormat.formatCurrency(amount, s.currencySymbol, s.thousandsSeparator)
 
   private fun signedMoney(s: WidgetSnapshot, amount: Long): String =
-    WidgetFormat.formatSignedCurrency(amount, s.currencySymbol, s.thousandsSeparator)
+    if (s.amountsHidden) "${s.currencySymbol} ••••••" else WidgetFormat.formatSignedCurrency(amount, s.currencySymbol, s.thousandsSeparator)
 
-  private fun compact(s: WidgetSnapshot, amount: Long): String = WidgetFormat.formatCurrencyCompact(amount, s.currencySymbol)
+  private fun compact(s: WidgetSnapshot, amount: Long): String =
+    if (s.amountsHidden) "•••" else WidgetFormat.formatCurrencyCompact(amount, s.currencySymbol)
 
-  private fun spoken(s: WidgetSnapshot, amount: Long): String = WidgetFormat.spokenAmount(amount, s.thousandsSeparator)
+  private fun spoken(s: WidgetSnapshot, amount: Long): String =
+    if (s.amountsHidden) "monto oculto" else WidgetFormat.spokenAmount(amount, s.thousandsSeparator)
 
   private fun Long.toIntSafe(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 

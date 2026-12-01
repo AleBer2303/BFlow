@@ -28,9 +28,11 @@ import {
   type ProvisionItemSpec,
   type SavingsBucket,
 } from '../../../../domain';
+import { cancelCloudWidgetSnapshotWrite } from '../../../../data/repositories/widgetSnapshotRepository';
 import {
   PROFILE_DISPLAY_NAME_MAX_LENGTH,
   PROFILE_FINANCIAL_GOAL_MAX_LENGTH,
+  reauthenticateAndDeleteCurrentUser,
   savePersistedSession,
   syncAuthDisplayName,
   type BFlowAuthUser,
@@ -38,6 +40,7 @@ import {
 import { sanitizeProfilePhotoUrl } from '../../../../platform/media/profilePhotoValidation';
 import { isDemoModeEnabled } from '../../../../platform/mode/demoMode';
 import {
+  cancelPendingPersistedAccountSave,
   clearPersistedAccount,
   loadPersistedAccount,
 } from '../../../../platform/storage/accountCache';
@@ -45,7 +48,10 @@ import {
   clearOfflineWriteQueue,
   executeOptimisticCloudWrite,
 } from '../../../../platform/storage/offlineWriteQueue';
+import { rotateDeviceSecretToken } from '../../../../platform/storage/persistentStorageAdapter';
+import { clearWidgetData } from '../../../../platform/widgets';
 import {
+  cancelPendingWidgetSync,
   getBudgetRepository,
   buildCleanEmptyWorkspaceState,
   buildHydratedWorkspaceState,
@@ -167,6 +173,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
     };
     const { status } = await executeOptimisticCloudWrite({
       uid,
+      getCurrentUid: () => get().authUser?.uid,
       operation: { type: 'save_user_profile', payload: profile },
       performCloudWrite: async () => {
         await getBudgetRepository().saveUserProfile(uid, profile);
@@ -182,7 +189,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       setStoreState: set,
     });
 
-    if (status === 'synced' && displayName !== current.displayName) {
+    if (status === 'synced' && displayName !== current.displayName && get().authUser?.uid === uid) {
       void syncAuthDisplayName(displayName);
     }
     return status;
@@ -529,6 +536,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       // BUG-03: same path as every other write, so an offline setup is queued and replayed.
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: { type: 'save_initial_account_setup', payload },
         performCloudWrite: async () => {
           await getBudgetRepository().saveInitialAccountSetup(uid, payload);
@@ -604,10 +612,14 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
     }
 
     if (isRealAuthUser(state.authUser)) {
+      const uid = state.authUser.uid;
       try {
         const repo = getBudgetRepository();
-        await repo.resetFullAccountInCloud(state.authUser.uid, startMonth);
+        await repo.resetFullAccountInCloud(uid, startMonth);
       } catch {
+        if (get().authUser?.uid !== uid) {
+          return;
+        }
         set({
           ...previousState,
           syncMessage: 'El reseteo total de la cuenta requiere conexión a internet.',
@@ -615,6 +627,36 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
         triggerWidgetSync(get());
       }
     }
+  },
+
+  deleteUserAccount: async (options) => {
+    const currentUser = get().authUser;
+    if (!currentUser) {
+      return;
+    }
+    if (!isRealAuthUser(currentUser)) {
+      throw new Error('Esta acción solo está disponible con una cuenta real de BFlow.');
+    }
+
+    const uid = currentUser.uid;
+    cancelCloudWidgetSnapshotWrite();
+    cancelPendingWidgetSync();
+    cancelPendingPersistedAccountSave(uid);
+
+    await reauthenticateAndDeleteCurrentUser({
+      ...options,
+      deleteCloudData: (targetUid) => getBudgetRepository().deleteAllUserCloudData(targetUid),
+    });
+
+    cancelCloudWidgetSnapshotWrite();
+    cancelPendingWidgetSync();
+    cancelPendingPersistedAccountSave(uid);
+    clearWidgetData();
+    clearPersistedAccount(uid);
+    clearOfflineWriteQueue(uid);
+    savePersistedSession(null);
+    rotateDeviceSecretToken();
+    get().clearWorkspaceSession();
   },
   };
 };

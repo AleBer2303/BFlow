@@ -11,9 +11,9 @@ import {
   GlassSurface,
   RevealDown,
   StatusBadge,
+  useAmountPrivacy,
   useBFlowTheme,
 } from '../../../design-system';
-import { formatCurrency } from '../../../domain';
 import type {
   InitialOnboardingConfigInput,
   SaveProvisionItemInput,
@@ -43,6 +43,7 @@ export const OnboardingProvisionsStep = React.memo(function OnboardingProvisions
   onRemoveProvision,
 }: OnboardingProvisionsStepProps): React.JSX.Element {
   const { colors, spacing } = useBFlowTheme();
+  const { formatAmount } = useAmountPrivacy();
 
   return (
     <GlassSurface elevated testID="onboarding-provisions-section">
@@ -107,10 +108,10 @@ export const OnboardingProvisionsStep = React.memo(function OnboardingProvisions
                     />
                   </View>
                   <AppText variant="callout" tabularNums color={colors.semantic.provisions}>
-                    {`${formatCurrency(monthlyQuota)}/mes`}
+                    {`${formatAmount(monthlyQuota)}/mes`}
                   </AppText>
                   <AppText variant="micro" color={colors.text.secondary}>
-                    {`${formatCurrency(p.amountCop)} · ${p.periodMonths} ${
+                    {`${formatAmount(p.amountCop)} · ${p.periodMonths} ${
                       p.periodMonths === 1 ? 'mes' : 'meses'
                     }`}
                   </AppText>

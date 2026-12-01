@@ -20,6 +20,7 @@ import {
 } from '../../../design-system';
 import {
   formatGroupedIntegerInput,
+  isValidSingleMoneyAmount,
   parseDigitsInput,
   type AccountMovementRole,
   type Concept,
@@ -103,7 +104,7 @@ export const ChecklistEditEntryForm = React.memo(function ChecklistEditEntryForm
       return;
     }
     const parsedAmount = parseDigitsInput(editAmountInput);
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+    if (!isValidSingleMoneyAmount(parsedAmount)) {
       setEditError('Ingresa un monto entero válido mayor a $ 0.');
       return;
     }

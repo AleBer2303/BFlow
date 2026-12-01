@@ -45,6 +45,7 @@ import {
   loadPersistedAccount,
   savePersistedAccount,
 } from '../../../../platform/storage/accountCache';
+import { readAmountsHiddenPreference } from '../../../../platform/storage/amountPrivacyPreference';
 import {
   getPendingOfflineWritesCount,
 } from '../../../../platform/storage/offlineWriteQueue';
@@ -196,6 +197,10 @@ export interface AuthSlice {
   setNeedsOnboarding: (needsOnboarding: boolean) => void;
   completeInitialAccountSetup: (input: InitialOnboardingConfigInput) => Promise<void>;
   resetFullAccount: (newStartMonthKey?: string) => Promise<void>;
+  deleteUserAccount: (options?: {
+    currentPassword?: string;
+    googleIdToken?: string;
+  }) => Promise<void>;
 }
 
 export interface SyncSlice {
@@ -348,7 +353,7 @@ export function recalculateProvisionPlan(items: readonly ProvisionItemSpec[]): P
       .filter((i) => i.kind === 'target_goal')
       .map((i) => i.targetAmountCop ?? i.monthlyAmountCop)
   );
-  const totalWithTargetGoalCop = recurringMonthlyTotalCop + goalsTotalCop;
+  const totalWithTargetGoalCop = sumMoneyIntegers([recurringMonthlyTotalCop, goalsTotalCop]);
   return {
     items: normalizedItems,
     recurringMonthlyTotalCop,
@@ -462,6 +467,7 @@ function runWidgetSync(state: BudgetStoreState): Promise<WidgetSyncResult> {
       debtsByMonth: state.debtsByMonth,
       savingsBucketsByMonth: state.savingsBucketsByMonth,
       closedSnapshots: state.closedSnapshots,
+      amountsHidden: readAmountsHiddenPreference(),
     });
     // Otros dispositivos ven el cambio en sus widgets sin abrir la app (ADR 0021). Mientras se
     // carga la nube, el estado puede venir de una caché vieja: no se sube para no pisar un

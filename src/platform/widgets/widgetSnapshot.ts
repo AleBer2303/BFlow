@@ -85,6 +85,8 @@ export interface WidgetSnapshotV2 {
   pendingItems: WidgetPendingItemV2[];
   /** Hasta 6 meses, el más antiguo primero; el último es `monthKey`. */
   trend: WidgetTrendPointV2[];
+  /** Modo privacidad activo en el dispositivo: los importes llegan en 0 y el widget los enmascara. */
+  amountsHidden: boolean;
 }
 
 const safeIntegerSchema = z
@@ -145,6 +147,7 @@ export const widgetSnapshotV2Schema = z
     totalSavings: safeIntegerSchema,
     pendingItems: z.array(widgetPendingItemV2Schema).max(WIDGET_MAX_PENDING_ITEMS),
     trend: z.array(widgetTrendPointV2Schema).min(1).max(WIDGET_MAX_TREND_POINTS),
+    amountsHidden: z.boolean().default(false),
   })
   .strict()
   .refine((s) => s.checklistCompleted <= s.checklistTotal, {
@@ -187,6 +190,7 @@ export interface BuildWidgetSnapshotInput {
   updatedAtIso?: string;
   currencySymbol?: string;
   thousandsSeparator?: string;
+  amountsHidden?: boolean;
 }
 
 /**
@@ -279,6 +283,9 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
   );
   const { initialDebt, debtSinceMonthKey } = resolveInitialDebt(input);
 
+  const amountsHidden = input.amountsHidden === true;
+  const maskAmount = (value: number): number => (amountsHidden ? 0 : value);
+
   const pendingItems: WidgetPendingItemV2[] = input.entries
     .filter((entry) => entry.monthKey === input.monthKey && entry.status === 'pending')
     .sort((a, b) => b.plannedAmount - a.plannedAmount || a.conceptName.localeCompare(b.conceptName))
@@ -286,7 +293,7 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
     .map((entry) => ({
       id: entry.id,
       name: clampName(entry.conceptName),
-      amount: entry.plannedAmount,
+      amount: maskAmount(entry.plannedAmount),
       type: entry.type,
     }));
 
@@ -296,33 +303,34 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
     monthKey: input.monthKey,
     currencySymbol: input.currencySymbol ?? '$',
     thousandsSeparator: input.thousandsSeparator ?? '.',
-    plannedIncome: budget.plannedIncome,
-    receivedIncome: budget.receivedIncome,
-    pendingIncome: budget.pendingIncome,
-    plannedExpenses: budget.plannedExpenses,
-    paidExpenses: budget.paidExpenses,
-    pendingExpenses: budget.pendingExpenses,
-    netCashFlow: budget.netCashFlow,
+    plannedIncome: maskAmount(budget.plannedIncome),
+    receivedIncome: maskAmount(budget.receivedIncome),
+    pendingIncome: maskAmount(budget.pendingIncome),
+    plannedExpenses: maskAmount(budget.plannedExpenses),
+    paidExpenses: maskAmount(budget.paidExpenses),
+    pendingExpenses: maskAmount(budget.pendingExpenses),
+    netCashFlow: maskAmount(budget.netCashFlow),
     checklistCompleted: checklist.completedCount,
     checklistTotal: checklist.totalTrackableCount,
-    totalDebt: debts.totalRemainingDebt,
-    initialDebt: Math.max(initialDebt, debts.totalRemainingDebt),
+    totalDebt: maskAmount(debts.totalRemainingDebt),
+    initialDebt: maskAmount(Math.max(initialDebt, debts.totalRemainingDebt)),
     debtSinceMonthKey,
-    paidDebtThisMonth: debts.appliedInstallmentThisMonth,
+    paidDebtThisMonth: maskAmount(debts.appliedInstallmentThisMonth),
     estimatedPayoffMonthKey: debts.totalRemainingDebt > 0 ? debts.projection.estimatedPayoffMonthKey : null,
     reserveName: clampName(current.reserveName),
-    reserveBalance: current.reserveBalance,
+    reserveBalance: maskAmount(current.reserveBalance),
     savingsName: clampName(current.savingsName),
-    savingsBalance: current.savingsBalance,
-    otherSavingsBalance: current.otherSavingsBalance,
-    totalSavings: current.totalSavings,
+    savingsBalance: maskAmount(current.savingsBalance),
+    otherSavingsBalance: maskAmount(current.otherSavingsBalance),
+    totalSavings: maskAmount(current.totalSavings),
     pendingItems,
     trend: history.map((point) => ({
       monthKey: point.monthKey,
-      receivedIncome: point.receivedIncome,
-      paidExpenses: point.paidExpenses,
-      netCashFlow: point.netCashFlow,
+      receivedIncome: maskAmount(point.receivedIncome),
+      paidExpenses: maskAmount(point.paidExpenses),
+      netCashFlow: maskAmount(point.netCashFlow),
     })),
+    amountsHidden,
   };
 
   return widgetSnapshotV2Schema.parse(snapshot);

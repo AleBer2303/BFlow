@@ -206,3 +206,17 @@ Todos viven en **un único target de extensión iOS**, con un `WidgetBundle` de 
 - **iOS:** la compilación en Xcode, los widgets en un iPhone, el AppIntent y Swift Charts en el target, el App Group firmado por `iloader` y el modo tintado/transparente de iOS 26.
 - **Android:** el diseño se comprobó en un emulador API 36 con el snapshot dorado inyectado, en claro y oscuro, con los 5 widgets y Deudas/Ahorros en sus dos tamaños; falta verlo con una sesión real (el botón «Actualizar» solo aparece con credenciales), el worker contra Firestore, el botón «Actualizar», la migración de SharedPreferences, la restauración de un backup, un teléfono físico, Android < 12 y los tamaños 2×2 pequeños.
 - El refresco remoto de extremo a extremo en ambas plataformas, y las reglas desplegadas en el proyecto real.
+
+---
+
+## 6. Enmienda SEC-11 (Diciembre 2026): Evaluación de Keychain iOS, pinning de parche y privacidad en widgets
+
+1. **Evaluación de `bflow_widget_auth_v1` en iOS (Keychain Access Group vs `iloader`):**
+   - Se evaluó mover `bflow_widget_auth_v1` a un Keychain Access Group compartido o cifrar el archivo con una clave alojada en dicho grupo.
+   - En cuentas Apple gratuitas firmadas con `iloader`, los perfiles de aprovisionamiento reescriben el Team ID y los entitlements permitidos; exigir `keychain-access-groups` personalizados provoca errores `-34018` (`errSecMissingEntitlement`) o rechazo de instalación en `iloader`.
+   - **Decisión vigente:** mantener `bflow_widget_auth_v1` en el contenedor del App Group dinámico como archivo atómico con `.completeFileProtectionUntilFirstUserAuthentication`, `isExcludedFromBackup = true`, cero escritura en `UserDefaults` y validación estricta de claves (`^[A-Za-z0-9._-]+$`, `<= 128` caracteres, distinto de `.` y `..`) tanto en [`targets/widgets/WidgetSharedStorage.swift`](../../targets/widgets/WidgetSharedStorage.swift) como en `ExtensionStorageModule.swift`. Cuando la distribución pase a una cuenta Apple Developer de pago, se migrará la clave de cifrado a un Keychain Access Group compartido cifrando el payload con `CryptoKit.AES.GCM`.
+2. **Pinning de `@bacons/apple-targets`:**
+   - Se fija `"@bacons/apple-targets": "5.0.0"` exacto en [`package.json`](../../package.json) y [`scripts/patch-extension-storage.mjs`](../../scripts/patch-extension-storage.mjs) falla en cerrado si la versión instalada no coincide antes de parchear.
+3. **Privacidad en widgets (`amountsHidden`) y velo de selector de apps:**
+   - `WidgetSnapshotV2` incorpora `amountsHidden: boolean` (TS, Swift y Kotlin). Cuando el usuario activa el modo privacidad en la app, los importes se envían en `0` y los widgets muestran `$ ••••••` / `•••` (y `"monto oculto"` en accesibilidad) sin exponer cifras reales en disco ni en `widgetSnapshots/current`.
+   - En iOS y Android, `AppSwitcherPrivacyVeil` cubre la pantalla con un velo opaco al pasar `AppState` a `inactive` o `background`.

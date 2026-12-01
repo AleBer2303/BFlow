@@ -9,125 +9,44 @@ on:
       - '*.md'
       - '**/*.md'
   workflow_dispatch:
-  # Reutilizado por release.yml (ADR 0023): compila el tag indicado y deja el .apk y el .aab como
-  # artefacto; el GitHub Release lo publica release.yml, no este workflow.
-  workflow_call:
-    inputs:
-      ref:
-        description: Tag o commit que se compila (por ejemplo v0.2.0)
-        type: string
-        required: true
-      skip_quality_gate:
-        description: Omite la puerta de calidad cuando quien llama ya la pasó
-        type: boolean
-        default: false
 
 concurrency:
-  group: build-android-${{ inputs.ref || github.ref }}
+  group: build-android-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  quality-gate:
-    name: Pre-build Quality Gate (Linux)
-    if: ${{ !inputs.skip_quality_gate && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  build:
+    name: Build Signed Android .apk and .aab
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_reusable-build-android.yml
+    with:
+      skip_quality_gate: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    secrets: inherit
+
+  publish-release:
+    name: Publish GitHub Release (on main or version tag)
+    needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --legacy-peer-deps
-      - run: npm run typecheck
-      - run: npm run lint
-      - name: Cache Jest transform cache
-        uses: actions/cache@v4
-        with:
-          path: .jest-cache
-          key: ${{ runner.os }}-jest-${{ hashFiles('package-lock.json', 'babel.config.js', 'jest.config.js', 'tsconfig.json') }}
-          restore-keys: |
-            ${{ runner.os }}-jest-
-      - run: npm test -- --coverage --ci
-
-  build-android:
-    name: Compile .apk and .aab on Ubuntu
-    needs: quality-gate
-    if: ${{ !cancelled() && (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') }}
-    runs-on: ubuntu-latest
-    # Configuración pública del cliente de Firebase (ADR 0027). El código no trae un proyecto
-    # por defecto: salen de las variables del repositorio y Metro las incrusta en el bundle.
-    env:
-      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY }}
-      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
-      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
-      EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET }}
-      EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
-      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-
-      - name: Verify Firebase build configuration
-        run: node scripts/check-build-env.mjs
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Install JS dependencies
-        run: npm ci --legacy-peer-deps
-
-      - name: Generate native Android project (Expo Prebuild)
-        env:
-          EXPO_NO_GIT_STATUS: 1
-        run: npx expo prebuild --platform android --clean --no-install
-
-      - name: Build Release .apk and .aab (single Gradle invocation)
-        working-directory: android
-        run: |
-          ./gradlew assembleRelease bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
-            -Dorg.gradle.caching=true \
-            -Dorg.gradle.parallel=true
-
-      - name: Collect artifacts
-        run: |
-          mkdir -p build
-          cp android/app/build/outputs/apk/release/app-release.apk build/BFlow-test.apk
-          cp android/app/build/outputs/bundle/release/app-release.aab build/BFlow.aab
-          ls -lh build
-
-      - name: Upload BFlow-test.apk Artifact
-        uses: actions/upload-artifact@v4
+      - name: Download BFlow-test.apk Artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: BFlow-test-apk
-          path: build/BFlow-test.apk
-          retention-days: 30
+          path: build
 
-      - name: Upload BFlow.aab Artifact
-        uses: actions/upload-artifact@v4
+      - name: Download BFlow.aab Artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: BFlow-aab
-          path: build/BFlow.aab
-          retention-days: 30
+          path: build
 
       - name: Compute Release Tag and Title
-        if: ${{ !inputs.ref }}
         id: release_meta
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -138,9 +57,8 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "title=BFlow Android .apk (${TAG})" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release (on main or version tag)
-        if: ${{ !inputs.ref }}
-        uses: softprops/action-gh-release@v2
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: ${{ steps.release_meta.outputs.title }}

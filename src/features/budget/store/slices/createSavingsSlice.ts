@@ -65,6 +65,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_savings_bucket',
           payload: {
@@ -128,6 +129,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_savings_bucket',
           payload: {
@@ -189,6 +191,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'delete_savings_bucket',
           payload: { bucketId },

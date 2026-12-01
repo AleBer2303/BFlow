@@ -204,4 +204,34 @@ describe('authAdapter: política de contraseña y límite de intentos (ADR 0026)
       formatAuthError(new Error('Firebase: Error (auth/password-does-not-meet-requirements).'), 'x')
     ).toBe(message);
   });
+
+  it('never leaks raw err.message for unknown auth/* codes and returns fallbackMessage (SEC-06)', () => {
+    const fallback = 'No fue posible completar la acción.';
+
+    expect(
+      formatAuthError(new Error('Firebase: Error (auth/user-disabled).'), fallback)
+    ).toBe(fallback);
+    expect(
+      formatAuthError(new Error('Firebase: Error (auth/internal-error).'), fallback)
+    ).toBe(fallback);
+    expect(
+      formatAuthError(
+        Object.assign(new Error('Internal details from backend'), {
+          code: 'auth/account-exists-with-different-credential',
+        }),
+        fallback
+      )
+    ).toBe(fallback);
+
+    expect(
+      formatAuthError(
+        Object.assign(new Error('Opaque message'), { code: 'auth/network-request-failed' }),
+        fallback
+      )
+    ).toBe('Error de conexión. Revisa tu internet e intenta nuevamente.');
+
+    expect(
+      formatAuthError(new Error('Espera 42 s antes de volver a intentarlo.'), fallback)
+    ).toBe('Espera 42 s antes de volver a intentarlo.');
+  });
 });

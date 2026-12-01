@@ -26,6 +26,8 @@ import {
 import {
   annualToMonthlyRate,
   formatGroupedIntegerInput,
+  isValidSingleMoneyAmount,
+  MAX_SINGLE_MONEY_INPUT_LENGTH,
   monthlyToAnnualRate,
   parseDigitsInput,
   type DebtInterestRateType,
@@ -150,8 +152,7 @@ const DebtFormFields = React.memo(function DebtFormFields({
     const parsedRate = cleanRate ? parseFloat(cleanRate) : 0;
     const maxAllowedRate = interestRateType === 'annual' ? 200 : 100;
     if (
-      !Number.isSafeInteger(parsedBalance) ||
-      parsedBalance <= 0 ||
+      !isValidSingleMoneyAmount(parsedBalance) ||
       isNaN(parsedRate) ||
       parsedRate <= 0 ||
       parsedRate > maxAllowedRate
@@ -177,7 +178,7 @@ const DebtFormFields = React.memo(function DebtFormFields({
       return;
     }
     const parsedBalance = parseDigitsInput(openingBalance);
-    if (!Number.isSafeInteger(parsedBalance) || parsedBalance <= 0) {
+    if (!isValidSingleMoneyAmount(parsedBalance)) {
       setError('Ingresa un saldo inicial válido.');
       return;
     }
@@ -191,6 +192,10 @@ const DebtFormFields = React.memo(function DebtFormFields({
     }
 
     const parsedInstallment = parseDigitsInput(monthlyInstallment);
+    if (!isValidSingleMoneyAmount(parsedInstallment, { allowZero: true })) {
+      setError('Ingresa una cuota mensual válida.');
+      return;
+    }
 
     const input: CreateDebtInput = {
       name: name.trim(),
@@ -352,6 +357,7 @@ const DebtFormFields = React.memo(function DebtFormFields({
             if (error) setError(null);
           }}
           keyboardType="number-pad"
+          maxLength={MAX_SINGLE_MONEY_INPUT_LENGTH}
           placeholder="Ej. 500.000"
         />
       </View>

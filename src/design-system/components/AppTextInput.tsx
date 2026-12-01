@@ -16,7 +16,10 @@ import {
   TextInput,
   type TextInputProps,
 } from 'react-native';
-import { formatGroupedIntegerInput } from '../../domain/money/money';
+import {
+  formatGroupedIntegerInput,
+  MAX_SINGLE_MONEY_INPUT_LENGTH,
+} from '../../domain/money/money';
 import { useBFlowTheme } from '../theme/ThemeContext';
 import { useKeyboardAware } from './KeyboardAwareScrollView';
 
@@ -51,6 +54,7 @@ export const AppTextInput = React.forwardRef<AppTextInputElement, AppTextInputPr
       secureTextEntry,
       focusScrollOffset = 24,
       formatThousands,
+      maxLength,
       ...rest
     },
     forwardedRef
@@ -94,6 +98,8 @@ export const AppTextInput = React.forwardRef<AppTextInputElement, AppTextInputPr
       autoCapitalize ?? (isNonCapitalizedField ? 'none' : 'sentences');
 
     const shouldFormatThousands = formatThousands ?? isIntegerNumericField;
+    const resolvedMaxLength =
+      maxLength ?? (shouldFormatThousands ? MAX_SINGLE_MONEY_INPUT_LENGTH : undefined);
     const formattedValue =
       shouldFormatThousands && value !== undefined
         ? formatGroupedIntegerInput(value)
@@ -152,6 +158,7 @@ export const AppTextInput = React.forwardRef<AppTextInputElement, AppTextInputPr
           style,
         ]}
         {...rest}
+        maxLength={resolvedMaxLength}
         keyboardType={effectiveKeyboardType}
         inputMode={effectiveInputMode}
         autoCapitalize={resolvedAutoCapitalize}

@@ -17,6 +17,7 @@ import {
   getPendingOfflineWritesCount,
   hasPendingOfflineWrites,
   isOfflineOrTimeoutError,
+  isOfflineQueueDraining,
   isPermanentCloudError,
   loadOfflineWriteQueue,
 } from '../offlineWriteQueue';
@@ -231,6 +232,100 @@ describe('offlineWriteQueue & optimistic write executor', () => {
       const lastState = storeUpdates[storeUpdates.length - 1];
       expect(lastState?.syncMessage).toBe('No tienes permiso para guardar esta deuda.');
     });
+
+    it('SEC-03: skips rollback, onWidgetSync, setStoreState, and enqueueOfflineWrite when session changes before permanent rejection', async () => {
+      let currentUid: string | undefined = uid;
+      let rolledBack = false;
+      let widgetSynced = false;
+      const storeUpdates: Record<string, unknown>[] = [];
+
+      const result = await executeOptimisticCloudWrite({
+        uid,
+        getCurrentUid: () => currentUid,
+        operation: {
+          type: 'save_debt',
+          payload: { debt: stub<Debt>({ id: 'd1' }) },
+        },
+        performCloudWrite: async () => {
+          currentUid = undefined; // User signed out while write was in flight
+          const err = new Error('Missing or insufficient permissions.');
+          (err as unknown as { code: string }).code = 'permission-denied';
+          throw err;
+        },
+        rollback: () => {
+          rolledBack = true;
+        },
+        onWidgetSync: () => {
+          widgetSynced = true;
+        },
+        setStoreState: (s) => storeUpdates.push(s),
+      });
+
+      expect(result.status).toBe('rejected');
+      expect(rolledBack).toBe(false);
+      expect(widgetSynced).toBe(false);
+      expect(storeUpdates).toEqual([]);
+      expect(hasPendingOfflineWrites(uid)).toBe(false);
+    });
+
+    it('SEC-03: skips enqueueOfflineWrite, setStoreState, and onWidgetSync when session switches to another user before timeout', async () => {
+      let currentUid: string | undefined = uid;
+      let widgetSynced = false;
+      const storeUpdates: Record<string, unknown>[] = [];
+
+      const result = await executeOptimisticCloudWrite({
+        uid,
+        getCurrentUid: () => currentUid,
+        operation: {
+          type: 'save_concept',
+          payload: { concept: stub<Concept>({ id: 'c1' }) },
+        },
+        performCloudWrite: () =>
+          new Promise((resolve) => {
+            currentUid = 'uid_other_user';
+            setTimeout(resolve, 500);
+          }),
+        rollback: () => undefined,
+        onWidgetSync: () => {
+          widgetSynced = true;
+        },
+        timeoutMs: 25,
+        setStoreState: (s) => storeUpdates.push(s),
+      });
+
+      expect(result.status).toBe('rejected');
+      expect(widgetSynced).toBe(false);
+      expect(storeUpdates).toEqual([]);
+      expect(hasPendingOfflineWrites(uid)).toBe(false);
+    });
+
+    it('SEC-03: skips onSuccess and setStoreState when session changes before cloud write resolves', async () => {
+      let currentUid: string | undefined = uid;
+      let succeeded = false;
+      const storeUpdates: Record<string, unknown>[] = [];
+
+      const result = await executeOptimisticCloudWrite({
+        uid,
+        getCurrentUid: () => currentUid,
+        operation: {
+          type: 'save_concept',
+          payload: { concept: stub<Concept>({ id: 'c1' }) },
+        },
+        performCloudWrite: async () => {
+          currentUid = undefined;
+          return 'ok';
+        },
+        onSuccess: () => {
+          succeeded = true;
+        },
+        rollback: () => undefined,
+        setStoreState: (s) => storeUpdates.push(s),
+      });
+
+      expect(result.status).toBe('synced');
+      expect(succeeded).toBe(false);
+      expect(storeUpdates).toEqual([]);
+    });
   });
 
   describe('drainOfflineWriteQueue', () => {
@@ -311,6 +406,81 @@ describe('offlineWriteQueue & optimistic write executor', () => {
       const drainResult = await drainOfflineWriteQueue(uid, mockRepo);
       expect(drainResult.processed).toBe(0);
       expect(drainResult.remaining).toBe(2);
+      expect(mockRepo.saveDebt).not.toHaveBeenCalled();
+    });
+
+    it('SEC-05: tracks draining state per uid so draining uidA does not block uidB', async () => {
+      const uidB = 'test-offline-user-B';
+      let resolveA: () => void = () => {};
+
+      const repoA = {
+        saveConcept: jest.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              resolveA = resolve;
+            })
+        ),
+      } as unknown as FirestoreBudgetRepository;
+
+      const repoB = {
+        saveConcept: jest.fn().mockResolvedValue(undefined),
+      } as unknown as FirestoreBudgetRepository;
+
+      enqueueOfflineWrite(uid, {
+        type: 'save_concept',
+        payload: { concept: stub<Concept>({ id: 'c_a' }) },
+      });
+      enqueueOfflineWrite(uidB, {
+        type: 'save_concept',
+        payload: { concept: stub<Concept>({ id: 'c_b' }) },
+      });
+
+      const drainA = drainOfflineWriteQueue(uid, repoA);
+      expect((isOfflineQueueDraining as (u?: string) => boolean)(uid)).toBe(true);
+      expect((isOfflineQueueDraining as (u?: string) => boolean)(uidB)).toBe(false);
+
+      const resultB = await drainOfflineWriteQueue(uidB, repoB);
+      expect(resultB.processed).toBe(1);
+      expect(hasPendingOfflineWrites(uidB)).toBe(false);
+
+      resolveA();
+      const resultA = await drainA;
+      expect(resultA.processed).toBe(1);
+      expect((isOfflineQueueDraining as (u?: string) => boolean)(uid)).toBe(false);
+    });
+
+    it('SEC-05: stops draining without discarding operations when session closes mid-flight', async () => {
+      let sessionActive = true;
+      const mockRepo = {
+        saveConcept: jest.fn().mockImplementation(async () => {
+          sessionActive = false;
+          const err = new Error('User signed out');
+          (err as unknown as { code: string }).code = 'unauthenticated';
+          throw err;
+        }),
+        saveDebt: jest.fn(),
+      } as unknown as FirestoreBudgetRepository;
+
+      enqueueOfflineWrite(uid, {
+        type: 'save_concept',
+        payload: { concept: stub<Concept>({ id: 'c1' }) },
+      });
+      enqueueOfflineWrite(uid, {
+        type: 'save_debt',
+        payload: { debt: stub<Debt>({ id: 'd1' }) },
+      });
+
+      const drainResult = await (
+        drainOfflineWriteQueue as (
+          u: string,
+          r: FirestoreBudgetRepository,
+          o?: { isSessionActive?: () => boolean }
+        ) => Promise<{ processed: number; remaining: number; discarded: number }>
+      )(uid, mockRepo, { isSessionActive: () => sessionActive });
+
+      expect(drainResult.processed).toBe(0);
+      expect(drainResult.remaining).toBe(2);
+      expect(getPendingOfflineWritesCount(uid)).toBe(2);
       expect(mockRepo.saveDebt).not.toHaveBeenCalled();
     });
   });

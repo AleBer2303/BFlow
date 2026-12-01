@@ -467,28 +467,39 @@ describe('Phase 4 Part A: Firestore Read Counts & Sequential Cascade Elimination
 
       // Fire-and-forget writes of a load: they go through commitUserDataMutationBatchInBackground.
       const backgroundWriteMethods = ['rewriteLegacyDocumentsInBackground'];
+      // Permanent account deletion (SEC-04 / ADR 0041): intentionally bypasses commitUserDataMutationBatch
+      // so raw writeBatch deletions do not recreate users/{uid} with { merge: true }.
+      const rawAccountDeletionMethods = ['deleteAllUserCloudData'];
 
       for (const methodName of protoMethods) {
         const isKnownRead = readOrPureMethods.has(methodName);
         const isKnownWrite =
-          expectedWriteMethods.includes(methodName) || backgroundWriteMethods.includes(methodName);
+          expectedWriteMethods.includes(methodName) ||
+          backgroundWriteMethods.includes(methodName) ||
+          rawAccountDeletionMethods.includes(methodName);
         expect({ methodName, known: isKnownRead || isKnownWrite }).toEqual({ methodName, known: true });
       }
 
       // 3. Extract the FirestoreBudgetRepository class body and verify every write method calls commitUserDataMutationBatch
-      //    and that writeBatch(this.db) is ONLY called inside commitUserDataMutationBatch.
+      //    and that writeBatch(this.db) is ONLY called inside commitUserDataMutationBatch and deleteAllUserCloudData.
       const classStart = source.indexOf('export class FirestoreBudgetRepository');
       expect(classStart).toBeGreaterThan(0);
       const classBody = source.slice(classStart);
 
       const writeBatchCalls = classBody.match(/writeBatch\s*\(\s*this\.db\s*\)/g) ?? [];
-      expect(writeBatchCalls).toHaveLength(1);
+      expect(writeBatchCalls).toHaveLength(2);
 
       const methodBlocks = classBody.split(/\r?\n  (?:private\s+)?async\s+/);
       for (const writeMethod of expectedWriteMethods) {
         const block = methodBlocks.find((b) => new RegExp(`^${writeMethod}\\s*\\(`).test(b));
         expect(block).toBeDefined();
         expect(block).toContain('this.commitUserDataMutationBatch(');
+      }
+      for (const deleteMethod of rawAccountDeletionMethods) {
+        const block = methodBlocks.find((b) => new RegExp(`^${deleteMethod}\\s*\\(`).test(b));
+        expect(block).toBeDefined();
+        expect(block).not.toContain('this.commitUserDataMutationBatch(');
+        expect(block).toContain('writeBatch(this.db)');
       }
       for (const methodName of backgroundWriteMethods) {
         const start = classBody.indexOf(`private ${methodName}(`);

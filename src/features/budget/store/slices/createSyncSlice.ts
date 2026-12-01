@@ -108,8 +108,12 @@ export const createSyncSlice: SliceCreator<SyncSlice> = (set, get) => {
   flushOfflineWrites: async () => {
     const user = get().authUser;
     if (!isRealAuthUser(user)) return;
+    const uid = user.uid;
     const repo = getBudgetRepository();
-    const result = await drainOfflineWriteQueue(user.uid, repo);
+    const result = await drainOfflineWriteQueue(uid, repo, {
+      isSessionActive: () => get().authUser?.uid === uid,
+    });
+    if (get().authUser?.uid !== uid) return;
     set({
       pendingOfflineWritesCount: result.remaining,
       syncMessage: withDiscardedNotice(
@@ -143,7 +147,12 @@ export const createSyncSlice: SliceCreator<SyncSlice> = (set, get) => {
       const repo = getBudgetRepository();
 
       // Drain any pending offline writes first so cloud receives our local changes
-      const { discarded } = await drainOfflineWriteQueue(user.uid, repo);
+      const { discarded } = await drainOfflineWriteQueue(user.uid, repo, {
+        isSessionActive: () => get().authUser?.uid === user.uid,
+      });
+      if (get().authUser?.uid !== user.uid) {
+        return;
+      }
       get().refreshPendingOfflineWritesCount();
 
       // R-09: If pending offline writes remain, DO NOT overwrite local state with outdated cloud data
@@ -186,6 +195,9 @@ export const createSyncSlice: SliceCreator<SyncSlice> = (set, get) => {
       set({ syncMessage: withDiscardedNotice('Sincronizado', discarded), isSyncing: false });
       triggerWidgetSync(get());
     } catch {
+      if (get().authUser?.uid !== user.uid) {
+        return;
+      }
       const hasLocalData = loadPersistedAccount(user.uid) !== null;
       set({
         syncMessage: hasLocalData ? 'Modo sin conexión' : 'No fue posible conectar con el servidor',

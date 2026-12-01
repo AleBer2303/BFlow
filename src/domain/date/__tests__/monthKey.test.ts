@@ -47,6 +47,8 @@ describe('domain/date/monthKey — America/Bogota (UTC-05:00) rules', () => {
     expect(addMonthsToMonthKey('2027-01', -1)).toBe('2026-12');
     expect(addMonthsToMonthKey('2026-10', 10)).toBe('2027-08');
     expect(() => addMonthsToMonthKey('2026-10', 1.5)).toThrow(TypeError);
+    expect(() => addMonthsToMonthKey('9999-12', 1)).toThrow(RangeError);
+    expect(() => addMonthsToMonthKey('0000-01', -1)).toThrow(RangeError);
   });
 
   it('formats Spanish labels cleanly', () => {

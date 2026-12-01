@@ -17,6 +17,7 @@
  */
 
 export interface RawStorageBackend {
+  readonly isTokenTabScoped?: boolean;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
@@ -116,6 +117,7 @@ function removeDeviceSecretToken(): void {
 }
 
 export const storageBackend: RawStorageBackend = {
+  isTokenTabScoped: true,
   getItem(key: string): string | null {
     if (key === DEVICE_SECRET_TOKEN_KEY) {
       return readDeviceSecretToken();

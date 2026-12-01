@@ -21,6 +21,7 @@ import * as SecureStore from 'expo-secure-store';
 import { getOptionalSqliteKvStore, type OptionalSqliteKvStore } from './sqliteKvStore';
 
 export interface RawStorageBackend {
+  readonly isTokenTabScoped?: boolean;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;

@@ -43,9 +43,16 @@ function getAuthForAccountEmails(): Auth {
   return auth;
 }
 
+function isUserNotFoundError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const message = err instanceof Error ? err.message : '';
+  return code === 'auth/user-not-found' || message.includes('auth/user-not-found');
+}
+
 /**
  * Envía el enlace para definir una nueva contraseña. Sirve con y sin sesión iniciada.
  * No se puede pedir otro hasta que pase la espera entre correos (ADR 0026).
+ * Ante `auth/user-not-found` responde igual que en éxito para evitar enumeración (SEC-06).
  */
 export async function sendPasswordResetLink(email: string): Promise<void> {
   const normalized = normalizeEmail(email);
@@ -53,7 +60,13 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     throw new Error('Escribe el correo electrónico de tu cuenta para enviarte el enlace.');
   }
   assertCooldownElapsed('password_reset_email');
-  await sendPasswordResetEmail(getAuthForAccountEmails(), normalized);
+  try {
+    await sendPasswordResetEmail(getAuthForAccountEmails(), normalized);
+  } catch (err) {
+    if (!isUserNotFoundError(err)) {
+      throw err;
+    }
+  }
   startCooldown('password_reset_email');
 }
 
@@ -89,6 +102,7 @@ export async function requestEmailChange(newEmail: string, currentPassword: stri
   if (normalizeEmail(user.email) === normalized) {
     throw new Error('Ese ya es el correo de tu cuenta.');
   }
+  assertCooldownElapsed('email_change_email');
 
   const accountEmail = user.email;
   // Cinco contraseñas equivocadas seguidas bloquean el cambio 15 minutos (ADR 0026).
@@ -97,6 +111,7 @@ export async function requestEmailChange(newEmail: string, currentPassword: stri
   );
 
   await verifyBeforeUpdateEmail(user, normalized);
+  startCooldown('email_change_email');
   pendingEmailChange = normalized;
 }
 

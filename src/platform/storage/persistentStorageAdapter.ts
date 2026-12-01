@@ -26,6 +26,7 @@ import {
 export type { RawStorageBackend };
 
 export const DEVICE_SECRET_TOKEN_KEY = 'bflow.security.device_token.v1';
+export const AUTH_RATE_LIMIT_STORAGE_KEY = 'bflow.auth.rate_limit.v1';
 
 /**
  * Preferencias y contadores locales del dispositivo (no financieros) que sobreviven a la
@@ -33,7 +34,7 @@ export const DEVICE_SECRET_TOKEN_KEY = 'bflow.security.device_token.v1';
  */
 const NON_SENSITIVE_DEVICE_KEYS = [
   'bflow.preferences.amounts_hidden.v1',
-  'bflow.auth.rate_limit.v1',
+  AUTH_RATE_LIMIT_STORAGE_KEY,
 ] as const;
 
 export interface BFlowStorageAdapter {
@@ -44,6 +45,7 @@ export interface BFlowStorageAdapter {
 }
 
 const memoryStore = new Map<string, string>();
+const webCrossTabFallback = new Map<string, string>();
 let activeBackend: RawStorageBackend = storageBackend;
 let inMemorySecretToken: string | null = null;
 /**
@@ -93,6 +95,10 @@ export function getOrCreateDeviceSecretToken(): string {
 function readPreservedDeviceEntries(): Map<string, string> {
   const preserved = new Map<string, string>();
   for (const key of NON_SENSITIVE_DEVICE_KEYS) {
+    // En Web el limitador Auth vive en claro en localStorage (cross-tab, SEC-06); no se re-cifra bajo el token de pestaña.
+    if (activeBackend.isTokenTabScoped === true && key === AUTH_RATE_LIMIT_STORAGE_KEY) {
+      continue;
+    }
     const inMemory = memoryStore.get(key);
     if (inMemory !== undefined) {
       preserved.set(key, inMemory);
@@ -190,6 +196,7 @@ export function decryptRawStringFromStorage(storedValue: string): string | null 
  */
 export function __resetMemoryCacheForTests(): void {
   memoryStore.clear();
+  webCrossTabFallback.clear();
   inMemorySecretToken = null;
   storageGeneration += 1;
 }
@@ -281,10 +288,105 @@ export const persistentStorage: BFlowStorageAdapter = {
 
   clear(): void {
     memoryStore.clear();
+    webCrossTabFallback.clear();
     inMemorySecretToken = null;
     storageGeneration += 1;
     try {
       activeBackend.clear();
+    } catch {
+      // Storage error
+    }
+  },
+};
+
+/**
+ * Almacenamiento compartido entre pestañas para metadatos no secretos del dispositivo
+ * (marcas de tiempo del limitador Auth, SEC-06):
+ * - En nativo (Keychain/Keystore compartido) delega a `persistentStorage` cifrado.
+ * - En Web (`isTokenTabScoped === true`) guarda JSON plano en `localStorage` para que una
+ *   pestaña nueva no reinicie el bloqueo de intentos ni dependa del token de `sessionStorage`.
+ */
+export const sharedDeviceStorage: Pick<BFlowStorageAdapter, 'getItem' | 'setItem' | 'removeItem'> = {
+  getItem<T = unknown>(key: string): T | null {
+    if (activeBackend.isTokenTabScoped !== true) {
+      return persistentStorage.getItem<T>(key);
+    }
+
+    try {
+      const raw = activeBackend.getItem(key);
+      if (raw !== null && raw.length > 0) {
+        if (isEncryptedStoragePayload(raw)) {
+          const decrypted = decryptRawStringFromStorage(raw);
+          if (decrypted === null) {
+            activeBackend.removeItem(key);
+            return null;
+          }
+          const parsed = JSON.parse(decrypted) as T;
+          try {
+            activeBackend.setItem(key, decrypted);
+          } catch {
+            // Ignore migration write error
+          }
+          return parsed;
+        }
+        return JSON.parse(raw) as T;
+      }
+    } catch {
+      try {
+        activeBackend.removeItem(key);
+      } catch {
+        // Ignore cleanup error
+      }
+      return null;
+    }
+
+    const fallback = webCrossTabFallback.get(key);
+    if (fallback !== undefined) {
+      try {
+        return JSON.parse(fallback) as T;
+      } catch {
+        webCrossTabFallback.delete(key);
+      }
+    }
+    return null;
+  },
+
+  setItem<T = unknown>(key: string, value: T): void {
+    if (activeBackend.isTokenTabScoped !== true) {
+      persistentStorage.setItem(key, value);
+      return;
+    }
+
+    try {
+      const serialized = JSON.stringify(value);
+      memoryStore.delete(key);
+      let persisted = false;
+      try {
+        activeBackend.setItem(key, serialized);
+        persisted = activeBackend.getItem(key) === serialized;
+      } catch {
+        persisted = false;
+      }
+      if (persisted) {
+        webCrossTabFallback.delete(key);
+      } else {
+        webCrossTabFallback.set(key, serialized);
+      }
+    } catch {
+      // Serialization error
+    }
+  },
+
+  removeItem(key: string): void {
+    if (activeBackend.isTokenTabScoped !== true) {
+      persistentStorage.removeItem(key);
+      return;
+    }
+
+    webCrossTabFallback.delete(key);
+    memoryStore.delete(key);
+    try {
+      activeBackend.removeItem(key);
     } catch {
       // Storage error
     }

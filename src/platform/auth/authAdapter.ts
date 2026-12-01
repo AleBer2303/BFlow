@@ -410,43 +410,66 @@ async function syncUserProfileDocument(
   return runSync;
 }
 
+const AUTH_ERROR_MESSAGES: ReadonlyArray<{ codes: readonly string[]; message: string }> = [
+  {
+    codes: ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'],
+    message: 'Correo o contraseña incorrectos. Verifica tus datos e intenta de nuevo.',
+  },
+  {
+    codes: ['auth/email-already-in-use'],
+    message: 'Ya existe una cuenta con este correo. Inicia sesión en su lugar.',
+  },
+  {
+    codes: ['auth/invalid-email'],
+    message: 'El formato del correo electrónico no es válido.',
+  },
+  {
+    codes: ['auth/weak-password', 'auth/password-does-not-meet-requirements'],
+    message: 'La contraseña no cumple los requisitos de seguridad. Revisa la lista e intenta de nuevo.',
+  },
+  {
+    codes: ['auth/network-request-failed'],
+    message: 'Error de conexión. Revisa tu internet e intenta nuevamente.',
+  },
+  {
+    codes: ['auth/too-many-requests'],
+    message: 'Demasiados intentos fallidos. Por seguridad, espera un momento antes de reintentar.',
+  },
+  {
+    codes: ['auth/requires-recent-login'],
+    message: 'Por seguridad, cierra sesión, vuelve a entrar y repite la acción.',
+  },
+  {
+    codes: ['auth/user-token-expired'],
+    message: 'Tu sesión venció. Inicia sesión de nuevo.',
+  },
+  {
+    codes: ['auth/operation-not-allowed'],
+    message: 'Esta acción no está habilitada en el proyecto de Firebase.',
+  },
+  {
+    codes: ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'],
+    message: 'Se canceló la verificación con Google. Inténtalo de nuevo.',
+  },
+];
+
 export function formatAuthError(err: unknown, fallbackMessage: string): string {
   if (!(err instanceof Error)) {
     return fallbackMessage;
   }
   const msg = err.message || '';
-  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-    return 'Correo o contraseña incorrectos. Verifica tus datos e intenta de nuevo.';
+  const rawCode = (err as { code?: unknown }).code;
+  const code = typeof rawCode === 'string' ? rawCode : '';
+
+  for (const entry of AUTH_ERROR_MESSAGES) {
+    if (entry.codes.some((candidate) => code === candidate || msg.includes(candidate))) {
+      return entry.message;
+    }
   }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'Ya existe una cuenta con este correo. Inicia sesión en su lugar.';
-  }
-  if (msg.includes('auth/invalid-email')) {
-    return 'El formato del correo electrónico no es válido.';
-  }
-  if (
-    msg.includes('auth/weak-password') ||
-    msg.includes('auth/password-does-not-meet-requirements')
-  ) {
-    return 'La contraseña no cumple los requisitos de seguridad. Revisa la lista e intenta de nuevo.';
-  }
-  if (msg.includes('auth/network-request-failed')) {
-    return 'Error de conexión. Revisa tu internet e intenta nuevamente.';
-  }
-  if (msg.includes('auth/too-many-requests')) {
-    return 'Demasiados intentos fallidos. Por seguridad, espera un momento antes de reintentar.';
-  }
-  if (msg.includes('auth/requires-recent-login')) {
-    return 'Por seguridad, cierra sesión, vuelve a entrar y repite la acción.';
-  }
-  if (msg.includes('auth/user-token-expired')) {
-    return 'Tu sesión venció. Inicia sesión de nuevo.';
-  }
-  if (msg.includes('auth/operation-not-allowed')) {
-    return 'Esta acción no está habilitada en el proyecto de Firebase.';
-  }
-  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
-    return 'Se canceló la verificación con Google. Inténtalo de nuevo.';
+
+  // Nunca exponer detalles crudos de códigos Firebase auth/* sin mapear (SEC-06).
+  if (code.startsWith('auth/') || /\bauth\/[a-z0-9-]+/i.test(msg)) {
+    return fallbackMessage;
   }
   return msg || fallbackMessage;
 }

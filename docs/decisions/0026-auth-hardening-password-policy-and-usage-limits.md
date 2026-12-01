@@ -1,6 +1,6 @@
 # 0026. Política de contraseñas, límite de intentos y esperas de las acciones de cuenta
 
-- **Estado:** Aceptado
+- **Estado:** Aceptado (enmendado el 2026-11-30 para `SEC-06`: persistencia cross-tab en Web, anti-enumeración en `sendPasswordResetLink`, espera en `requestEmailChange` y `formatAuthError`)
 - **Fecha:** Noviembre 2026
 - **Contexto:** Fase 1 de la auditoría de producción (`docs/Improvements/AUDITS/auditoria_produccion_bflow.md`, AUD-01, AUD-02 y AUD-03). Continúa el [ADR 0025](0025-firebase-auth-account-emails.md). Registra también la decisión de **no** cambiar `firestore.rules` en esta fase (`AGENTS.md` §5.2, punto 2).
 - **Autores:** Architect, UI Builder, Security Auditor, QA Engineer y Documentation Expert
@@ -41,9 +41,12 @@
 | :--- | :---: | :--- |
 | Enlace de restablecimiento de contraseña | 60 s | `sendPasswordResetLink`, `AuthScreen`, Cuenta |
 | Correo de verificación | 60 s | `sendVerificationEmail`, `registerWithPersonalProfile`, `EmailVerificationScreen`, Cuenta |
+| Cambio de correo | 60 s | `requestEmailChange` |
 | Sincronización manual | 30 s | `handleManualSync` de `index.tsx`, Cuenta |
 
-La espera empieza cuando la acción sale bien. El botón queda deshabilitado con la cuenta atrás (`useCountdown`). La función de plataforma rechaza la llamada aunque no venga de un botón.
+La espera empieza cuando la acción sale bien (y en `sendPasswordResetLink` también ante `auth/user-not-found`, para no revelar si el correo existe). El botón queda deshabilitado con la cuenta atrás (`useCountdown`). La función de plataforma rechaza la llamada aunque no venga de un botón.
+
+En Web, `bflow.auth.rate_limit.v1` guarda sus marcas de tiempo no secretas en `localStorage` mediante `sharedDeviceStorage` (`src/platform/storage/persistentStorageAdapter.ts`), independiente del token por pestaña de `sessionStorage`, para que abrir una pestaña nueva no reinicie el bloqueo. En nativo sigue cifrado en `persistentStorage`.
 
 ### 2.4. Sin sincronización hasta verificar el correo
 

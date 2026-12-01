@@ -7,28 +7,38 @@
  * - Esperas: tras enviar un correo de cuenta o sincronizar a mano, la misma acción no se
  *   repite hasta que pase su espera.
  *
- * El estado se guarda cifrado con `persistentStorage`, así que sobrevive a cerrar la app.
- * Es un freno en el cliente: quien borre los datos de la app o llame a Firebase por fuera
- * lo salta. El límite que no se puede saltar es el de Firebase (`auth/too-many-requests`).
+ * En nativo el estado se guarda cifrado con `persistentStorage` (Keychain/Keystore compartido).
+ * En Web los contadores y marcas de tiempo no secretas se guardan con `sharedDeviceStorage`
+ * en `localStorage` separados del token por pestaña de `sessionStorage` (SEC-06), para que
+ * abrir una pestaña nueva no reinicie el bloqueo. Es un freno en el cliente; el límite que no
+ * se puede saltar es el de Firebase (`auth/too-many-requests`).
  */
 
-import { persistentStorage } from '../storage/persistentStorageAdapter';
+import {
+  AUTH_RATE_LIMIT_STORAGE_KEY,
+  sharedDeviceStorage,
+} from '../storage/persistentStorageAdapter';
 
 export type AuthAttemptAction =
   | 'login_password'
   | 'reauth_email_change'
   | 'reauth_delete_account';
-export type AuthCooldownAction = 'password_reset_email' | 'verification_email' | 'manual_sync';
+export type AuthCooldownAction =
+  | 'password_reset_email'
+  | 'verification_email'
+  | 'email_change_email'
+  | 'manual_sync';
 
 export const MAX_FAILED_PASSWORD_ATTEMPTS = 5;
 export const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000;
 export const AUTH_COOLDOWN_MS: Record<AuthCooldownAction, number> = {
   password_reset_email: 60_000,
   verification_email: 60_000,
+  email_change_email: 60_000,
   manual_sync: 30_000,
 };
 
-const STORAGE_KEY = 'bflow.auth.rate_limit.v1';
+const STORAGE_KEY = AUTH_RATE_LIMIT_STORAGE_KEY;
 
 /**
  * Lo que Firebase responde a una contraseña equivocada. `auth/user-not-found` cuenta igual:
@@ -65,16 +75,27 @@ const UNLOCKED_STATUS: AuthAttemptStatus = {
   retryAfterMs: 0,
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function readState(): RateLimitState {
-  const stored = persistentStorage.getItem<Partial<RateLimitState>>(STORAGE_KEY);
+  const stored = sharedDeviceStorage.getItem<unknown>(STORAGE_KEY);
+  if (!isPlainRecord(stored)) {
+    return { attempts: {}, cooldownUntilMs: {} };
+  }
   return {
-    attempts: { ...stored?.attempts },
-    cooldownUntilMs: { ...stored?.cooldownUntilMs },
+    attempts: isPlainRecord(stored.attempts)
+      ? ({ ...stored.attempts } as RateLimitState['attempts'])
+      : {},
+    cooldownUntilMs: isPlainRecord(stored.cooldownUntilMs)
+      ? ({ ...stored.cooldownUntilMs } as RateLimitState['cooldownUntilMs'])
+      : {},
   };
 }
 
 function writeState(state: RateLimitState): void {
-  persistentStorage.setItem(STORAGE_KEY, state);
+  sharedDeviceStorage.setItem(STORAGE_KEY, state);
 }
 
 /** Lo que falta para `untilMs`, nunca más que `maxMs`: un reloj atrasado no alarga la espera. */
@@ -242,5 +263,5 @@ export function assertCooldownElapsed(
 }
 
 export function __resetAuthRateLimiterForTests(): void {
-  persistentStorage.removeItem(STORAGE_KEY);
+  sharedDeviceStorage.removeItem(STORAGE_KEY);
 }

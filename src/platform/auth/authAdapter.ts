@@ -30,6 +30,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Platform } from 'react-native';
+import { z } from 'zod';
 import { getFirebaseAuth, getFirebaseDb } from '../../data/firebase/firebaseConfig';
 import { FirestoreBudgetRepository } from '../../data/repositories/firestoreBudgetRepository';
 import { stripUndefinedFields } from '../../data/mappers/firestoreSchemas';
@@ -104,6 +105,22 @@ export const PROFILE_FINANCIAL_GOAL_MAX_LENGTH = 240;
 const SESSION_STORAGE_KEY = 'bflow.auth.session.v1';
 const LAST_LOGIN_THROTTLE_MS = 24 * 60 * 60 * 1000;
 
+const persistedSessionSchema = z.object({
+  uid: z.string().trim().min(1).max(128),
+  email: z.string().max(320).nullable().optional().default(null),
+  displayName: z.string().max(PROFILE_DISPLAY_NAME_MAX_LENGTH).nullable().optional().default(null),
+  phone: z.string().max(64).optional(),
+  financialGoal: z.string().max(PROFILE_FINANCIAL_GOAL_MAX_LENGTH).optional(),
+  photoUrl: z.unknown().optional(),
+  authProvider: z.enum(['password', 'google.com', 'local']).optional(),
+  createdAt: z.string().max(64).optional(),
+  lastLoginAt: z.string().max(64).optional(),
+  activeMonthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  emailVerified: z.boolean().optional(),
+  emailVerificationRequired: z.boolean().optional(),
+  provider: z.enum(['firebase', 'local-demo']),
+});
+
 const profileSyncInFlightByUid = new Map<string, Promise<BFlowAuthUser>>();
 const signOutCleanupCallbacks = new Set<() => void>();
 
@@ -140,10 +157,21 @@ export function savePersistedSession(user: BFlowAuthUser | null): void {
 
 export function loadPersistedSession(): BFlowAuthUser | null {
   try {
-    const user = persistentStorage.getItem<BFlowAuthUser>(SESSION_STORAGE_KEY);
-    if (user && typeof user.uid === 'string') {
-      return user;
+    const raw = persistentStorage.getItem<unknown>(SESSION_STORAGE_KEY);
+    if (raw === null) {
+      return null;
     }
+    const parsed = persistedSessionSchema.safeParse(raw);
+    if (!parsed.success) {
+      persistentStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    const { photoUrl: rawPhotoUrl, ...rest } = parsed.data;
+    const sanitizedPhotoUrl = sanitizeProfilePhotoUrl(rawPhotoUrl);
+    return {
+      ...rest,
+      ...(sanitizedPhotoUrl !== undefined ? { photoUrl: sanitizedPhotoUrl } : null),
+    };
   } catch {
     // Ignore storage parse errors
   }

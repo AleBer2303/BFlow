@@ -81,12 +81,13 @@ describe('accountCache', () => {
   it('persists account data inside an AES-256 encrypted versioned envelope and survives resetting the in-memory Map', () => {
     savePersistedAccount(uid, mockAccount, '2026-11-10T15:00:00.000Z');
 
-    const rawStored = disk.get(getAccountCacheKey(uid));
+    const cacheKey = getAccountCacheKey(uid);
+    const rawStored = disk.get(cacheKey);
     expect(rawStored).toBeDefined();
     expect(isEncryptedStoragePayload(rawStored!)).toBe(true);
     expect(rawStored).not.toContain('2026-10');
 
-    const decryptedJson = decryptRawStringFromStorage(rawStored!);
+    const decryptedJson = decryptRawStringFromStorage(rawStored!, cacheKey);
     expect(decryptedJson).not.toBeNull();
     const parsedEnvelope = JSON.parse(decryptedJson!) as PersistedAccountEnvelope;
     expect(parsedEnvelope).toEqual({

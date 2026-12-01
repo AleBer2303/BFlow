@@ -67,7 +67,7 @@ struct NetFlowSmallView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(WidgetPalette.flow(snapshot.netCashFlow))
                     .widgetAccentable()
-                Text(snapshot.netCashFlow < 0 ? "Déficit" : "Disponible")
+                Text(snapshot.isAmountsHidden ? "Montos ocultos" : (snapshot.netCashFlow < 0 ? "Déficit" : "Disponible"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(WidgetPalette.textSecondary)
             }

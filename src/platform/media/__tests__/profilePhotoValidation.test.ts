@@ -24,6 +24,11 @@ describe('profilePhotoValidation (ADR 0033)', () => {
     expect(isValidProfilePhotoUri('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false);
     expect(isValidProfilePhotoUri('data:text/html;base64,PGh0bWw+')).toBe(false);
     expect(isValidProfilePhotoUri('https://example.com/has space.jpg')).toBe(false);
+    expect(isValidProfilePhotoUri('https://example.com/a"b.jpg')).toBe(false);
+    expect(isValidProfilePhotoUri("https://example.com/a'b.jpg")).toBe(false);
+    expect(isValidProfilePhotoUri('https://example.com/a(b).jpg')).toBe(false);
+    expect(isValidProfilePhotoUri('https://example.com/a<b>c.jpg')).toBe(false);
+    expect(isValidProfilePhotoUri('https://example.com/a\\b.jpg')).toBe(false);
 
     const oversizedHttps = `https://example.com/${'a'.repeat(PROFILE_PHOTO_HTTPS_MAX_LENGTH)}`;
     expect(isValidProfilePhotoUri(oversizedHttps)).toBe(false);

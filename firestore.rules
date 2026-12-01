@@ -164,7 +164,7 @@ service cloud.firestore {
         data.photoUrl == '' ||
         (data.photoUrl is string &&
           data.photoUrl.size() <= 2048 &&
-          data.photoUrl.matches('^https://[^\\s]+$')) ||
+          data.photoUrl.matches('^https://[^\\s"\'()<>\\\\]+$')) ||
         (data.photoUrl is string &&
           data.photoUrl.size() <= 120000 &&
           ((data.photoUrl.size() > 23 && data.photoUrl[0:23] == 'data:image/jpeg;base64,') ||

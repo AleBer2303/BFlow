@@ -12,8 +12,10 @@ import {
   bytesToHex,
   decryptStorageValue,
   ENCRYPTED_PAYLOAD_PREFIX,
+  ENCRYPTED_PAYLOAD_V2_PREFIX,
   encryptStorageValue,
   isEncryptedStoragePayload,
+  isLegacyEncryptedStoragePayload,
   sha256,
   utf8ToBytes,
 } from '../storageCipher';
@@ -153,8 +155,11 @@ describe('persistentStorageAdapter (Encrypted Persistence ADR 0015 & ADR 0016)',
     const rawOnDisk = disk.get('bflow.auth.session.v1');
     expect(rawOnDisk).toBeDefined();
     expect(isEncryptedStoragePayload(rawOnDisk!)).toBe(true);
+    expect(rawOnDisk!.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX)).toBe(true);
     expect(rawOnDisk).not.toContain('demo@bflow.example');
-    expect(decryptRawStringFromStorage(rawOnDisk!)).toBe(JSON.stringify(sessionPayload));
+    expect(decryptRawStringFromStorage(rawOnDisk!, 'bflow.auth.session.v1')).toBe(
+      JSON.stringify(sessionPayload)
+    );
 
     // Simulate closing the app / cold restart: wipe the in-memory Map
     __resetMemoryCacheForTests();
@@ -224,6 +229,35 @@ describe('persistentStorageAdapter (Encrypted Persistence ADR 0015 & ADR 0016)',
     const migratedOnDisk = disk.get('bflow.auth.session.v1');
     expect(migratedOnDisk).toBeDefined();
     expect(isEncryptedStoragePayload(migratedOnDisk!)).toBe(true);
+    expect(migratedOnDisk!.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX)).toBe(true);
+  });
+
+  it('SEC-11: migra enc:v1 a enc:v2 en la primera lectura y rechaza sobres intercambiados entre claves', () => {
+    const { backend, disk } = createSimulatedDiskBackend();
+    __setStorageBackendForTests(backend);
+
+    // Forzar creación del token de dispositivo
+    persistentStorage.setItem('seed_key', { ok: true });
+    const token = disk.get(DEVICE_SECRET_TOKEN_KEY)!;
+
+    // 1. Escribir manualmente un sobre enc:v1 legado en disco
+    const v1Payload = JSON.stringify({ legacy: 42 });
+    disk.set('legacy_v1_key', encryptStorageValue(v1Payload, token));
+    expect(isLegacyEncryptedStoragePayload(disk.get('legacy_v1_key')!)).toBe(true);
+
+    expect(persistentStorage.getItem<{ legacy: number }>('legacy_v1_key')).toEqual({ legacy: 42 });
+    const migrated = disk.get('legacy_v1_key')!;
+    expect(migrated.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX)).toBe(true);
+
+    // 2. Trasplantar el sobre enc:v2 de key_a a key_b debe fallar y purgar key_b
+    persistentStorage.setItem('key_a', { secret: 'A' });
+    const cipherA = disk.get('key_a')!;
+    disk.set('key_b', cipherA);
+    __resetMemoryCacheForTests();
+
+    expect(persistentStorage.getItem('key_b')).toBeNull();
+    expect(disk.has('key_b')).toBe(false);
+    expect(persistentStorage.getItem('key_a')).toEqual({ secret: 'A' });
   });
 
   it('demonstrates the failure when backend does not persist (like Hermes without localStorage before R-01)', () => {
@@ -312,6 +346,7 @@ describe('storageBackend.native (expo-secure-store + expo-sqlite/kv-store)', () 
     jest.isolateModules(() => {
       jest.doMock('expo-secure-store', () => ({
         AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
         getItem: mockSecureGetItem,
         setItem: mockSecureSetItem,
         deleteItemAsync: mockSecureDeleteItemAsync,
@@ -394,6 +429,7 @@ describe('storageBackend.native (expo-secure-store + expo-sqlite/kv-store)', () 
     jest.isolateModules(() => {
       jest.doMock('expo-secure-store', () => ({
         AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
         getItem: mockSecureGetItem,
         setItem: mockSecureSetItem,
         deleteItemAsync: mockSecureDeleteItemAsync,

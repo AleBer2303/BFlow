@@ -65,6 +65,11 @@ public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
     public let totalSavings: Int
     public let pendingItems: [WidgetPendingItemV2]
     public let trend: [WidgetTrendPointV2]
+    public let amountsHidden: Bool?
+
+    public var isAmountsHidden: Bool {
+        amountsHidden ?? false
+    }
 
     /// Fecha de `updatedAtIso`; `distantPast` si no se puede leer (pierde siempre al comparar).
     public var updatedAt: Date {
@@ -118,7 +123,7 @@ public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
     }
 
     /// Sin deudas registradas: no hay base de progreso ni saldo restante.
-    public var hasNoDebts: Bool { initialDebt == 0 && totalDebt == 0 }
+    public var hasNoDebts: Bool { !isAmountsHidden && initialDebt == 0 && totalDebt == 0 }
 
     public var checklistFraction: Double {
         guard checklistTotal > 0 else { return 0 }
@@ -249,6 +254,7 @@ extension WidgetSnapshotV2 {
             WidgetTrendPointV2(monthKey: "2026-08", receivedIncome: 3_800_000, paidExpenses: 3_100_000, netCashFlow: 700_000),
             WidgetTrendPointV2(monthKey: "2026-09", receivedIncome: 4_000_000, paidExpenses: 3_400_000, netCashFlow: 600_000),
             WidgetTrendPointV2(monthKey: "2026-10", receivedIncome: 4_000_000, paidExpenses: 2_920_000, netCashFlow: 1_080_000),
-        ]
+        ],
+        amountsHidden: false
     )
 }

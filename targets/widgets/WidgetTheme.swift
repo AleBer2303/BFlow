@@ -276,23 +276,28 @@ struct WidgetMetricRow: View {
 
 extension WidgetSnapshotV2 {
     func money(_ amount: Int) -> String {
-        WidgetFormat.currency(amount, symbol: currencySymbol, separator: thousandsSeparator)
+        if isAmountsHidden { return "\(currencySymbol) ••••••" }
+        return WidgetFormat.currency(amount, symbol: currencySymbol, separator: thousandsSeparator)
     }
 
     func signedMoney(_ amount: Int) -> String {
-        WidgetFormat.signedCurrency(amount, symbol: currencySymbol, separator: thousandsSeparator)
+        if isAmountsHidden { return "\(currencySymbol) ••••••" }
+        return WidgetFormat.signedCurrency(amount, symbol: currencySymbol, separator: thousandsSeparator)
     }
 
     func compactMoney(_ amount: Int) -> String {
-        WidgetFormat.compactCurrency(amount, symbol: currencySymbol)
+        if isAmountsHidden { return "•••" }
+        return WidgetFormat.compactCurrency(amount, symbol: currencySymbol)
     }
 
     func signedCompactMoney(_ amount: Int) -> String {
-        WidgetFormat.signedCompactCurrency(amount, symbol: currencySymbol)
+        if isAmountsHidden { return "•••" }
+        return WidgetFormat.signedCompactCurrency(amount, symbol: currencySymbol)
     }
 
     func spoken(_ amount: Int) -> String {
-        WidgetFormat.spokenAmount(amount, separator: thousandsSeparator)
+        if isAmountsHidden { return "monto oculto" }
+        return WidgetFormat.spokenAmount(amount, separator: thousandsSeparator)
     }
 
     var monthLabel: String { WidgetFormat.monthLabel(monthKey) }

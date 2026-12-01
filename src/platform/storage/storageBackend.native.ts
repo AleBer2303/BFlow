@@ -74,8 +74,67 @@ const DEVICE_SECRET_TOKEN_KEY = 'bflow.security.device_token.v1';
 const SECURE_STORE_MAX_SAFE_BYTES = 1800;
 
 const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+const LEGACY_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
+
+const migratedLegacyKeys = new Set<string>();
+const secureStoreGeneration = new Map<string, number>();
+const secureStoreQueue = new Map<string, Promise<void>>();
+
+function bumpSecureStoreGeneration(safeKey: string): number {
+  const nextGen = (secureStoreGeneration.get(safeKey) ?? 0) + 1;
+  secureStoreGeneration.set(safeKey, nextGen);
+  return nextGen;
+}
+
+function writeSecureStoreValue(safeKey: string, value: string): void {
+  const gen = bumpSecureStoreGeneration(safeKey);
+  SecureStore.setItem(safeKey, value, SECURE_STORE_OPTIONS);
+  const pending = secureStoreQueue.get(safeKey);
+  if (pending) {
+    const chained = pending
+      .catch(() => undefined)
+      .then(() => {
+        if (secureStoreGeneration.get(safeKey) !== gen) {
+          return;
+        }
+        try {
+          SecureStore.setItem(safeKey, value, SECURE_STORE_OPTIONS);
+        } catch {
+          // Ignore best-effort post-delete re-write failure
+        }
+      });
+    secureStoreQueue.set(safeKey, chained);
+  }
+}
+
+function readSecureStoreWithLegacyFallback(safeKey: string): string | null {
+  const current = SecureStore.getItem(safeKey, SECURE_STORE_OPTIONS);
+  if (current !== null && current.length > 0) {
+    return current;
+  }
+  if (!migratedLegacyKeys.has(safeKey)) {
+    migratedLegacyKeys.add(safeKey);
+    const legacy = SecureStore.getItem(safeKey, LEGACY_SECURE_STORE_OPTIONS);
+    if (legacy !== null && legacy.length > 0) {
+      try {
+        writeSecureStoreValue(safeKey, legacy);
+      } catch {
+        // Ignore migration write error; caller still receives legacy value
+      }
+      return legacy;
+    }
+  }
+  return null;
+}
+
+export async function __waitForSecureStoreQueueForTests(): Promise<void> {
+  await Promise.all(Array.from(secureStoreQueue.values()));
+}
 
 function isDirectSecureStoreSessionKey(key: string): boolean {
   return (
@@ -97,7 +156,7 @@ let volatileDeviceSecretToken: string | null = null;
 
 function writeDeviceSecretToken(token: string): void {
   try {
-    SecureStore.setItem(DEVICE_SECRET_TOKEN_SECURE_KEY, token, SECURE_STORE_OPTIONS);
+    writeSecureStoreValue(DEVICE_SECRET_TOKEN_SECURE_KEY, token);
     volatileDeviceSecretToken = null;
   } catch {
     volatileDeviceSecretToken = token;
@@ -119,7 +178,7 @@ function readDeviceSecretToken(): string | null {
     return volatileDeviceSecretToken;
   }
   try {
-    const secureToken = SecureStore.getItem(DEVICE_SECRET_TOKEN_SECURE_KEY, SECURE_STORE_OPTIONS);
+    const secureToken = readSecureStoreWithLegacyFallback(DEVICE_SECRET_TOKEN_SECURE_KEY);
     if (secureToken !== null && secureToken.length > 0) {
       return secureToken;
     }
@@ -150,17 +209,27 @@ const trackedSecureStoreKeys = new Set<string>([
 
 function deleteFromSecureStoreSyncAndAsync(rawKey: string): void {
   const safeKey = toSecureStoreKey(rawKey);
+  const gen = bumpSecureStoreGeneration(safeKey);
   try {
     // Synchronous tombstone so immediate subsequent `getItem` returns null
     SecureStore.setItem(safeKey, '', SECURE_STORE_OPTIONS);
   } catch {
     // Ignore if Keychain/Keystore is unavailable
   }
-  try {
-    void SecureStore.deleteItemAsync(safeKey, SECURE_STORE_OPTIONS).catch(() => {});
-  } catch {
-    // Ignore async deletion error
-  }
+  const previous = secureStoreQueue.get(safeKey) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      if (secureStoreGeneration.get(safeKey) !== gen) {
+        return;
+      }
+      try {
+        await SecureStore.deleteItemAsync(safeKey, SECURE_STORE_OPTIONS);
+      } catch {
+        // Ignore async deletion error
+      }
+    });
+  secureStoreQueue.set(safeKey, next);
 }
 
 export const storageBackend: RawStorageBackend = {
@@ -173,7 +242,7 @@ export const storageBackend: RawStorageBackend = {
       const safeKey = toSecureStoreKey(key);
       trackedSecureStoreKeys.add(safeKey);
       try {
-        const secureVal = SecureStore.getItem(safeKey, SECURE_STORE_OPTIONS);
+        const secureVal = readSecureStoreWithLegacyFallback(safeKey);
         if (secureVal !== null && secureVal.length > 0) {
           return secureVal;
         }
@@ -187,7 +256,7 @@ export const storageBackend: RawStorageBackend = {
         if (fallbackVal !== null && fallbackVal.length > 0) {
           if (fallbackVal.length <= SECURE_STORE_MAX_SAFE_BYTES) {
             try {
-              SecureStore.setItem(safeKey, fallbackVal, SECURE_STORE_OPTIONS);
+              writeSecureStoreValue(safeKey, fallbackVal);
               removeFallbackKv(key);
             } catch {
               // Keep in fallback store if SecureStore write fails
@@ -218,7 +287,7 @@ export const storageBackend: RawStorageBackend = {
       const safeKey = toSecureStoreKey(key);
       trackedSecureStoreKeys.add(safeKey);
       try {
-        SecureStore.setItem(safeKey, value, SECURE_STORE_OPTIONS);
+        writeSecureStoreValue(safeKey, value);
         try {
           removeFallbackKv(key);
         } catch {

@@ -2,7 +2,8 @@
  * scripts/patch-extension-storage.mjs
  *
  * Reemplaza ExtensionStorageModule.swift de @bacons/apple-targets para el App Group dinámico
- * (sufijos de iloader) y fuerza WidgetCenter.shared.reloadAllTimelines().
+ * (sufijos de iloader), valida la versión exacta del paquete antes de parchear (SEC-11),
+ * valida claves con `^[A-Za-z0-9._-]+$` en Swift y fuerza WidgetCenter.shared.reloadAllTimelines().
  *
  * - setSecureFile(key, value, group) -> Bool (ADR 0021): escribe SOLO `<container>/<key>.json`
  *   en los grupos accesibles, atómico, con completeFileProtectionUntilFirstUserAuthentication
@@ -15,23 +16,48 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export const EXPECTED_APPLE_TARGETS_VERSION = '5.0.0';
+const STORAGE_KEY_PATTERN = /^[A-Za-z0-9._-]+$/;
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const targetFile = path.resolve(
-  __dirname,
-  '..',
-  'node_modules',
-  '@bacons',
-  'apple-targets',
-  'ios',
-  'ExtensionStorageModule.swift'
-);
+const appleTargetsDir = path.resolve(__dirname, '..', 'node_modules', '@bacons', 'apple-targets');
+const appleTargetsPkgFile = path.join(appleTargetsDir, 'package.json');
+const targetFile = path.join(appleTargetsDir, 'ios', 'ExtensionStorageModule.swift');
 
-const patchedSwiftSource = `import ExpoModulesCore
+export function isValidWidgetStorageKey(key) {
+  return (
+    typeof key === 'string' &&
+    key.length > 0 &&
+    key.length <= 128 &&
+    key !== '.' &&
+    key !== '..' &&
+    STORAGE_KEY_PATTERN.test(key)
+  );
+}
+
+export function validateAppleTargetsVersion(packageJson) {
+  const version = packageJson?.version;
+  if (version !== EXPECTED_APPLE_TARGETS_VERSION) {
+    throw new Error(
+      `[patch-extension-storage] Expected @bacons/apple-targets@${EXPECTED_APPLE_TARGETS_VERSION}, found "${String(version)}". Review ExtensionStorageModule.swift before updating EXPECTED_APPLE_TARGETS_VERSION.`
+    );
+  }
+  return true;
+}
+
+export const patchedSwiftSource = `import ExpoModulesCore
 import Foundation
 import WidgetKit
 
 public class ExtensionStorageModule: Module {
+    private static func isValidStorageKey(_ key: String) -> Bool {
+        guard !key.isEmpty, key.count <= 128, key != ".", key != ".." else {
+            return false
+        }
+        return key.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+    }
+
     private static func candidateAppGroups(explicitGroup: String?) -> [String] {
         var groups: [String] = []
         if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
@@ -49,7 +75,8 @@ public class ExtensionStorageModule: Module {
     }
 
     private static func writeSharedFile(key: String, data: Data, group: String) {
-        guard let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+        guard isValidStorageKey(key),
+              let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             return
         }
         let fileUrl = containerUrl.appendingPathComponent("\\(key).json")
@@ -60,7 +87,8 @@ public class ExtensionStorageModule: Module {
     /// escritura atómica, protección hasta el primer desbloqueo (el widget lee con el teléfono
     /// bloqueado) y excluido del backup. Nunca toca UserDefaults.
     private static func writeSecureFile(key: String, data: Data, group: String) -> Bool {
-        guard let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+        guard isValidStorageKey(key),
+              let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             return false
         }
         var fileUrl = containerUrl.appendingPathComponent("\\(key).json")
@@ -81,6 +109,9 @@ public class ExtensionStorageModule: Module {
         // Credenciales y snapshot del widget: solo archivo protegido, fuera de UserDefaults y
         // del backup. Devuelve true si se escribió en al menos un App Group accesible.
         Function("setSecureFile") { (key: String, value: String, group: String?) -> Bool in
+            guard Self.isValidStorageKey(key) else {
+                return false
+            }
             let data = Data(value.utf8)
             var wroteAny = false
             for suite in Self.candidateAppGroups(explicitGroup: group) {
@@ -92,6 +123,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("remove") { (forKey: String, suiteName: String?) in
+            guard Self.isValidStorageKey(forKey) else {
+                return
+            }
             for suite in Self.candidateAppGroups(explicitGroup: suiteName) {
                 let defaults = UserDefaults(suiteName: suite)
                 defaults?.removeObject(forKey: forKey)
@@ -123,6 +157,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("setArray") { (forKey: String, data: [[String: Any]], suiteName: String?) -> Bool in
+            guard Self.isValidStorageKey(forKey) else {
+                return false
+            }
             do {
                 let jsonData = try JSONSerialization.data(withJSONObject: data, options: [])
                 for suite in Self.candidateAppGroups(explicitGroup: suiteName) {
@@ -140,6 +177,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("setObject") { (forKey: String, data: [String: Any], suiteName: String?) -> Bool in
+            guard Self.isValidStorageKey(forKey) else {
+                return false
+            }
             do {
                 let jsonData = try JSONSerialization.data(withJSONObject: data, options: [])
                 for suite in Self.candidateAppGroups(explicitGroup: suiteName) {
@@ -157,6 +197,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("setInt") { (key: String, value: Int, group: String?) in
+            guard Self.isValidStorageKey(key) else {
+                return
+            }
             for suite in Self.candidateAppGroups(explicitGroup: group) {
                 let userDefaults = UserDefaults(suiteName: suite)
                 userDefaults?.set(value, forKey: key)
@@ -167,6 +210,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("setString") { (key: String, value: String, group: String?) in
+            guard Self.isValidStorageKey(key) else {
+                return
+            }
             let utf8Data = value.data(using: .utf8)
             for suite in Self.candidateAppGroups(explicitGroup: group) {
                 let userDefaults = UserDefaults(suiteName: suite)
@@ -181,6 +227,9 @@ public class ExtensionStorageModule: Module {
         }
 
         Function("get") { (key: String, group: String?) -> String? in
+            guard Self.isValidStorageKey(key) else {
+                return nil
+            }
             for suite in Self.candidateAppGroups(explicitGroup: group) {
                 if let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) {
                     let fileUrl = containerUrl.appendingPathComponent("\\(key).json")
@@ -207,7 +256,28 @@ public class ExtensionStorageModule: Module {
 }
 `;
 
-if (fs.existsSync(targetFile)) {
+export function runPatch() {
+  if (!fs.existsSync(targetFile)) {
+    return false;
+  }
+  if (!fs.existsSync(appleTargetsPkgFile)) {
+    throw new Error('[patch-extension-storage] Missing @bacons/apple-targets/package.json.');
+  }
+  const packageJson = JSON.parse(fs.readFileSync(appleTargetsPkgFile, 'utf8'));
+  validateAppleTargetsVersion(packageJson);
   fs.writeFileSync(targetFile, patchedSwiftSource, 'utf8');
-  console.log('[patch-extension-storage] Patched ExtensionStorageModule.swift (App Group dinámico + setSecureFile).');
+  console.log(
+    `[patch-extension-storage] Patched ExtensionStorageModule.swift (@bacons/apple-targets@${EXPECTED_APPLE_TARGETS_VERSION}).`
+  );
+  return true;
+}
+
+const isCliEntry = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isCliEntry) {
+  try {
+    runPatch();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
 }

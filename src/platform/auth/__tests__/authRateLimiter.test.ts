@@ -143,7 +143,7 @@ describe('authRateLimiter', () => {
 
       failTimes(5);
       const stored = disk.get('bflow.auth.rate_limit.v1') ?? '';
-      expect(stored.startsWith('enc:v1:')).toBe(true);
+      expect(stored.startsWith('enc:v2:')).toBe(true);
       expect(stored).not.toContain('lockedUntilMs');
 
       // Cold start: the in-memory copy is gone and the state is read back from disk.
@@ -379,7 +379,7 @@ describe('authRateLimiter', () => {
         attempts: { login_password: { failedAttempts: 5, lockedUntilMs: NOW + PASSWORD_LOCKOUT_MS } },
         cooldownUntilMs: {},
       });
-      expect((local.store.get('bflow.auth.rate_limit.v1') ?? '').startsWith('enc:v1:')).toBe(true);
+      expect((local.store.get('bflow.auth.rate_limit.v1') ?? '').startsWith('enc:v2:')).toBe(true);
 
       expect(getAuthAttemptStatus('login_password', NOW + 1_000).isLocked).toBe(true);
       // Tras leerlo, quedó migrado a JSON plano cross-tab.

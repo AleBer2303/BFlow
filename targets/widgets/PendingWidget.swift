@@ -192,6 +192,9 @@ struct PendingItemRow: View {
     /// "+$ 250.000" por recibir, "-$ 250.000" por pagar.
     private var amountText: String {
         let formatted = snapshot.money(item.amount)
+        if snapshot.isAmountsHidden {
+            return formatted
+        }
         return item.isIncome ? "+\(formatted)" : "-\(formatted)"
     }
 

@@ -20,6 +20,7 @@ expo-env.d.ts
 # Testing & coverage
 coverage/
 .jest-cache/
+e2e-artifacts/
 
 # Environment variables & secrets (NEVER commit)
 .env
@@ -29,6 +30,15 @@ GoogleService-Info.plist
 google-services.json
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.apk
+*.aab
+*firebase-adminsdk*.json
+service-account*.json
 
 # OS / Editor
 .DS_Store

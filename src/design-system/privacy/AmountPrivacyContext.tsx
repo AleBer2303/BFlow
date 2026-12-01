@@ -13,20 +13,24 @@
  * isolated previews) amounts are visible and the switch does nothing.
  */
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCurrency,
   formatCurrencyCompact,
   formatSignedCurrency,
 } from '../../domain/money/money';
-import { persistentStorage } from '../../platform/storage/persistentStorageAdapter';
+import {
+  AMOUNTS_HIDDEN_STORAGE_KEY,
+  readAmountsHiddenPreference,
+  writeAmountsHiddenPreference,
+} from '../../platform/storage/amountPrivacyPreference';
 
 /** What every hidden amount shows, whatever its size or sign. */
 export const HIDDEN_AMOUNT_TEXT = '$ ••••••';
 /** Hidden amount in a tight spot (chart axis ticks). */
 export const HIDDEN_AMOUNT_COMPACT_TEXT = '•••';
 
-export const AMOUNTS_HIDDEN_STORAGE_KEY = 'bflow.preferences.amounts_hidden.v1';
+export { AMOUNTS_HIDDEN_STORAGE_KEY };
 
 export interface AmountPrivacyContextValue {
   amountsHidden: boolean;
@@ -51,45 +55,43 @@ const VISIBLE_AMOUNTS: AmountPrivacyContextValue = {
 
 const AmountPrivacyContext = createContext<AmountPrivacyContextValue>(VISIBLE_AMOUNTS);
 
-function readStoredPreference(): boolean {
-  try {
-    return persistentStorage.getItem<boolean>(AMOUNTS_HIDDEN_STORAGE_KEY) === true;
-  } catch {
-    return false;
-  }
-}
-
-function storePreference(hidden: boolean): void {
-  try {
-    persistentStorage.setItem(AMOUNTS_HIDDEN_STORAGE_KEY, hidden);
-  } catch {
-    // Not remembered on this device; the switch still works for the session.
-  }
-}
-
 export interface AmountPrivacyProviderProps {
   children: React.ReactNode;
   /** Starting state; by default, what this device remembered. */
   initialHidden?: boolean;
+  /** Called after `amountsHidden` changes (e.g. to refresh home-screen widgets). */
+  onAmountsHiddenChange?: (hidden: boolean) => void;
 }
 
 export function AmountPrivacyProvider({
   children,
   initialHidden,
+  onAmountsHiddenChange,
 }: AmountPrivacyProviderProps): React.JSX.Element {
   const [amountsHidden, setHiddenState] = useState<boolean>(
-    () => initialHidden ?? readStoredPreference()
+    () => initialHidden ?? readAmountsHiddenPreference()
   );
+  const isInitialMountRef = useRef(true);
+  const onChangeRef = useRef(onAmountsHiddenChange);
+  onChangeRef.current = onAmountsHiddenChange;
+
+  useEffect(() => {
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
+    onChangeRef.current?.(amountsHidden);
+  }, [amountsHidden]);
 
   const setAmountsHidden = useCallback((hidden: boolean) => {
     setHiddenState(hidden);
-    storePreference(hidden);
+    writeAmountsHiddenPreference(hidden);
   }, []);
 
   const toggleAmountsHidden = useCallback(() => {
     setHiddenState((previous) => {
       const next = !previous;
-      storePreference(next);
+      writeAmountsHiddenPreference(next);
       return next;
     });
   }, []);

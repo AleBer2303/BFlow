@@ -8,6 +8,7 @@ import {
 } from '../data/repositories/widgetSnapshotRepository';
 import {
   AmountPrivacyProvider,
+  AppSwitcherPrivacyVeil,
   TabTransition,
   type TabSwitchDirection,
   TabVisibilityProvider,
@@ -616,7 +617,11 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
 
   // Privacy mode (the eye in Summary) covers every amount of the workspace.
   return (
-    <AmountPrivacyProvider>
+    <AmountPrivacyProvider
+      onAmountsHiddenChange={() => {
+        void syncActiveWidget();
+      }}
+    >
       <WorkspaceShell
         key={authUser.uid}
         monthLabel={activeMonthLabel}
@@ -640,6 +645,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
           <WorkspaceTabKeepAlive activeTab={contentTab} accountTabProps={accountTabProps} />
         )}
       </WorkspaceShell>
+      <AppSwitcherPrivacyVeil />
     </AmountPrivacyProvider>
   );
 }

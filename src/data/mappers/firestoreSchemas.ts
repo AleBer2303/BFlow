@@ -7,6 +7,8 @@
  */
 
 import { z } from 'zod';
+import { MAX_HORIZON_MONTHS } from '../../domain/date/monthKey';
+import { MAX_SINGLE_MONEY_AMOUNT } from '../../domain/money/money';
 import {
   migrateRawConcept,
   migrateRawMonthSnapshot,
@@ -28,6 +30,15 @@ import type {
 } from '../../domain/models/types';
 
 export const nonNegativeIntSchema = z
+  .number()
+  .refine(
+    (val) => Number.isSafeInteger(val) && val >= 0 && val <= MAX_SINGLE_MONEY_AMOUNT,
+    {
+      message: 'Amount must be a non-negative safe integer (max 9,999,999,999,999)',
+    }
+  );
+
+export const nonNegativeTotalIntSchema = z
   .number()
   .refine((val) => Number.isSafeInteger(val) && val >= 0, {
     message: 'Amount must be a non-negative safe integer',
@@ -59,7 +70,7 @@ const conceptRecurrenceSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('specific_months'),
-    months: z.array(monthNumberSchema).min(1),
+    months: z.array(monthNumberSchema).min(1).max(12),
   }),
 ]);
 
@@ -69,28 +80,28 @@ const savingsContributionRuleSchema = z.object({
 });
 
 export const conceptSchema: z.ZodType<Concept, unknown> = z.object({
-  id: z.string().min(1),
+  id: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
   type: z.enum(['income', 'expense']),
   group: z.enum(['fixed', 'variable']),
   defaultAmount: nonNegativeIntSchema,
-  icon: z.string().min(1).optional(),
-  color: z.string().min(1).optional(),
+  icon: z.string().min(1).max(64).optional(),
+  color: z.string().min(1).max(32).optional(),
   allowMultiplePerMonth: z.boolean(),
   recurrence: conceptRecurrenceSchema,
-  linkedDebtGroup: z.string().min(1).optional(),
-  defaultTargetDebtId: z.string().min(1).optional(),
+  linkedDebtGroup: z.string().min(1).max(64).optional(),
+  defaultTargetDebtId: z.string().min(1).max(120).optional(),
   savingsContribution: savingsContributionRuleSchema.optional(),
-  provisionCategoryKey: z.string().min(1).optional(),
+  provisionCategoryKey: z.string().min(1).max(64).optional(),
   archived: z.boolean(),
-  order: z.number().int(),
+  order: z.number().int().min(0).max(10000),
 });
 
 export const monthEntrySchema: z.ZodType<MonthEntry> = z.object({
-  id: z.string().min(1),
+  id: z.string().min(1).max(160),
   monthKey: monthKeyStringSchema,
-  conceptId: z.string().min(1),
-  conceptName: z.string().min(1),
+  conceptId: z.string().min(1).max(120),
+  conceptName: z.string().min(1).max(120),
   type: z.enum(['income', 'expense']),
   group: z.enum(['fixed', 'variable']),
   plannedAmount: nonNegativeIntSchema,
@@ -100,7 +111,7 @@ export const monthEntrySchema: z.ZodType<MonthEntry> = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'completedAt must be YYYY-MM-DD')
     .optional(),
-  note: z.string().optional(),
+  note: z.string().max(500).optional(),
   accountId: z.string().min(1).max(120).optional(),
   accountRole: z.enum(['purchase', 'payment']).optional(),
 });
@@ -126,10 +137,10 @@ export const financialAccountSchema: z.ZodType<FinancialAccount> = z.object({
 });
 
 export const debtSchema: z.ZodType<Debt> = z.object({
-  id: z.string().min(1),
-  groupKey: z.string().min(1),
-  name: z.string().min(1),
-  lender: z.string().min(1),
+  id: z.string().min(1).max(120),
+  groupKey: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  lender: z.string().min(1).max(120),
   openingBalance: nonNegativeIntSchema,
   monthKey: monthKeyStringSchema,
   monthlyInterestRate: z.number().min(0).max(100).optional(),
@@ -140,10 +151,10 @@ export const debtSchema: z.ZodType<Debt> = z.object({
 
 export const debtPaymentSchema: z.ZodType<DebtPayment> = z
   .object({
-    id: z.string().min(1),
-    entryId: z.string().min(1),
+    id: z.string().min(1).max(285),
+    entryId: z.string().min(1).max(160),
     monthKey: monthKeyStringSchema,
-    debtId: z.string().min(1),
+    debtId: z.string().min(1).max(120),
     principalAmount: nonNegativeIntSchema,
     interestAmount: nonNegativeIntSchema,
     totalApplied: nonNegativeIntSchema,
@@ -165,51 +176,51 @@ export const savingsBucketSchema: z.ZodType<SavingsBucket> = z.object({
 });
 
 export const provisionItemSpecSchema: z.ZodType<ProvisionItemSpec> = z.object({
-  id: z.string().min(1),
-  displayName: z.string().min(1),
+  id: z.string().min(1).max(120),
+  displayName: z.string().min(1).max(120),
   monthlyAmountCop: nonNegativeIntSchema,
   monthlyAmount: nonNegativeIntSchema.optional(),
   cycleCostCop: nonNegativeIntSchema.optional(),
   cycleCost: nonNegativeIntSchema.optional(),
-  periodMonths: z.number().int().positive().optional(),
+  periodMonths: z.number().int().min(1).max(MAX_HORIZON_MONTHS).optional(),
   ceilMonthlyCop: nonNegativeIntSchema.optional(),
   ceilMonthly: nonNegativeIntSchema.optional(),
-  linkedConceptId: z.string().min(1).optional(),
+  linkedConceptId: z.string().min(1).max(120).optional(),
   targetAmountCop: nonNegativeIntSchema.optional(),
   targetAmount: nonNegativeIntSchema.optional(),
   targetMonthKey: monthKeyStringSchema.optional(),
-  targetDateIso: z.string().min(1).optional(),
+  targetDateIso: z.string().min(1).max(64).optional(),
   kind: z.enum(['recurring_provision', 'target_goal']),
-  notes: z.string().optional(),
+  notes: z.string().max(500).optional(),
 });
 
 export const provisionPlanSchema: z.ZodType<ProvisionPlan> = z.object({
-  items: z.array(provisionItemSpecSchema),
-  recurringMonthlyTotalCop: nonNegativeIntSchema,
-  recurringMonthlyTotal: nonNegativeIntSchema.optional(),
-  totalWithTargetGoalCop: nonNegativeIntSchema,
-  totalWithTargetGoal: nonNegativeIntSchema.optional(),
+  items: z.array(provisionItemSpecSchema).max(50),
+  recurringMonthlyTotalCop: nonNegativeTotalIntSchema,
+  recurringMonthlyTotal: nonNegativeTotalIntSchema.optional(),
+  totalWithTargetGoalCop: nonNegativeTotalIntSchema,
+  totalWithTargetGoal: nonNegativeTotalIntSchema.optional(),
 });
 
 
 const groupBudgetBreakdownSchema = z.object({
-  planned: nonNegativeIntSchema,
-  paid: nonNegativeIntSchema,
-  pending: nonNegativeIntSchema,
+  planned: nonNegativeTotalIntSchema,
+  paid: nonNegativeTotalIntSchema,
+  pending: nonNegativeTotalIntSchema,
 });
 
 export const monthlyBudgetSummarySchema: z.ZodType<MonthlyBudgetSummary> = z.object({
   monthKey: monthKeyStringSchema,
-  plannedIncome: nonNegativeIntSchema,
-  receivedIncome: nonNegativeIntSchema,
-  pendingIncome: nonNegativeIntSchema,
+  plannedIncome: nonNegativeTotalIntSchema,
+  receivedIncome: nonNegativeTotalIntSchema,
+  pendingIncome: nonNegativeTotalIntSchema,
   incomeByGroup: z.object({
     fixed: groupBudgetBreakdownSchema,
     variable: groupBudgetBreakdownSchema,
   }),
-  plannedExpenses: nonNegativeIntSchema,
-  paidExpenses: nonNegativeIntSchema,
-  pendingExpenses: nonNegativeIntSchema,
+  plannedExpenses: nonNegativeTotalIntSchema,
+  paidExpenses: nonNegativeTotalIntSchema,
+  pendingExpenses: nonNegativeTotalIntSchema,
   expensesByGroup: z.object({
     fixed: groupBudgetBreakdownSchema,
     variable: groupBudgetBreakdownSchema,
@@ -220,9 +231,9 @@ export const monthlyBudgetSummarySchema: z.ZodType<MonthlyBudgetSummary> = z.obj
 
 export const checklistProgressSchema: z.ZodType<ChecklistProgress> = z.object({
   monthKey: monthKeyStringSchema,
-  completedCount: z.number().int().min(0),
-  totalTrackableCount: z.number().int().min(0),
-  pendingCount: z.number().int().min(0),
+  completedCount: z.number().int().min(0).max(10000),
+  totalTrackableCount: z.number().int().min(0).max(10000),
+  pendingCount: z.number().int().min(0).max(10000),
   completionRatio: z.number().min(0).max(1),
   completionPercentage: z.number().min(0).max(100),
   isMonthComplete: z.boolean(),
@@ -230,25 +241,27 @@ export const checklistProgressSchema: z.ZodType<ChecklistProgress> = z.object({
 
 export const monthSnapshotSchema: z.ZodType<MonthSnapshot> = z.object({
   monthKey: monthKeyStringSchema,
-  closedAtIso: z.string().min(1),
+  closedAtIso: z.string().min(1).max(64),
   budget: monthlyBudgetSummarySchema,
   checklist: checklistProgressSchema,
-  closingDebts: z.array(
-    z.object({
-      debtId: z.string().min(1),
-      name: z.string().min(1),
-      lender: z.string().optional(),
-      groupKey: z.string().optional(),
-      openingBalance: nonNegativeIntSchema,
-      paidPrincipal: nonNegativeIntSchema,
-      closingBalance: nonNegativeIntSchema,
-      monthlyInterestRate: z.number().min(0).max(100).optional(),
-      annualInterestRate: z.number().min(0).max(1000).optional(),
-      interestRateType: z.enum(['monthly', 'annual']).optional(),
-      monthlyInstallment: nonNegativeIntSchema.optional(),
-    })
-  ),
-  totalClosingDebt: nonNegativeIntSchema,
+  closingDebts: z
+    .array(
+      z.object({
+        debtId: z.string().min(1).max(120),
+        name: z.string().min(1).max(120),
+        lender: z.string().max(120).optional(),
+        groupKey: z.string().max(64).optional(),
+        openingBalance: nonNegativeIntSchema,
+        paidPrincipal: nonNegativeIntSchema,
+        closingBalance: nonNegativeIntSchema,
+        monthlyInterestRate: z.number().min(0).max(100).optional(),
+        annualInterestRate: z.number().min(0).max(1000).optional(),
+        interestRateType: z.enum(['monthly', 'annual']).optional(),
+        monthlyInstallment: nonNegativeIntSchema.optional(),
+      })
+    )
+    .max(50),
+  totalClosingDebt: nonNegativeTotalIntSchema,
   closingSavings: z.object({
     reserveClosingBalance: signedIntSchema,
     savingsClosingBalance: signedIntSchema,
@@ -256,11 +269,12 @@ export const monthSnapshotSchema: z.ZodType<MonthSnapshot> = z.object({
     buckets: z
       .array(
         z.object({
-          id: z.string().min(1),
-          name: z.string().min(1),
+          id: z.string().min(1).max(120),
+          name: z.string().min(1).max(120),
           closingBalance: signedIntSchema,
         })
       )
+      .max(50)
       .optional(),
   }),
 });
@@ -269,7 +283,13 @@ export function stripUndefinedFields(obj: Record<string, unknown>): Record<strin
   const clean: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
     if (value !== undefined) {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
+      if (Array.isArray(value)) {
+        clean[key] = value.map((item) =>
+          item && typeof item === 'object' && !Array.isArray(item)
+            ? stripUndefinedFields(item as Record<string, unknown>)
+            : item
+        );
+      } else if (value && typeof value === 'object') {
         clean[key] = stripUndefinedFields(value as Record<string, unknown>);
       } else {
         clean[key] = value;
@@ -337,7 +357,22 @@ export function parseSavingsBucketFromFirestore(raw: unknown): SavingsBucket {
 
 export function serializeProvisionPlanForFirestore(plan: ProvisionPlan): Record<string, unknown> {
   const validated = provisionPlanSchema.parse(plan);
-  return stripUndefinedFields({ ...validated }) as Record<string, unknown>;
+  const {
+    recurringMonthlyTotal: _omitRecurring,
+    totalWithTargetGoal: _omitTotal,
+    items,
+    ...rest
+  } = validated;
+  const canonicalItems = items.map(
+    ({
+      monthlyAmount: _omitMonthly,
+      cycleCost: _omitCycle,
+      ceilMonthly: _omitCeil,
+      targetAmount: _omitTarget,
+      ...itemRest
+    }) => itemRest
+  );
+  return stripUndefinedFields({ ...rest, items: canonicalItems });
 }
 
 export function parseProvisionPlanFromFirestore(raw: unknown): ProvisionPlan {

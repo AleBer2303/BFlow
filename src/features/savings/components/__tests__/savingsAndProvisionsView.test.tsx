@@ -673,4 +673,48 @@ describe.each(PLATFORM_SKIN_IDS)('SavingsAndProvisionsView form state on %s skin
       suggestedMonthlySavingCop: 200_000,
     });
   });
+
+  it('rejects periodMonths > 1200 and oversized amount in ProvisionItemForm, and clamps in store', async () => {
+    const onSaveProvisionItem = jest.fn();
+    render(
+      <BFlowThemeProvider skin={skin} initialMode="dark">
+        <SavingsAndProvisionsView
+          savingsSummary={BASE_SAVINGS_SUMMARY}
+          provisionPlanSummary={BASE_PROVISION_SUMMARY}
+          provisionPlan={BASE_PROVISION_PLAN}
+          onSaveProvisionItem={onSaveProvisionItem}
+        />
+      </BFlowThemeProvider>
+    );
+
+    fireEvent.press(screen.getByTestId('open-add-provision-button'));
+    expect(screen.getByTestId('provision-amount-input').props.maxLength).toBe(17);
+    expect(screen.getByTestId('provision-months-input').props.maxLength).toBe(5);
+
+    fireEvent.changeText(screen.getByTestId('provision-name-input'), 'Meta inválida');
+    fireEvent.changeText(screen.getByTestId('provision-amount-input'), '1000000');
+    fireEvent.changeText(screen.getByTestId('provision-months-input'), '1201');
+    fireEvent.press(screen.getByTestId('submit-provision-button'));
+    expect(onSaveProvisionItem).not.toHaveBeenCalled();
+
+    fireEvent.changeText(screen.getByTestId('provision-months-input'), '12');
+    fireEvent.changeText(screen.getByTestId('provision-amount-input'), '10000000000000');
+    fireEvent.press(screen.getByTestId('submit-provision-button'));
+    expect(onSaveProvisionItem).not.toHaveBeenCalled();
+
+    useBudgetStore.getState().resetToSampleWorkspace();
+    await act(async () => {
+      await useBudgetStore.getState().saveProvisionItem({
+        name: 'Meta acotada',
+        amount: 1_200_000,
+        periodMonths: 5000,
+        priority: '1. Alta',
+        kind: 'target_goal',
+      });
+    });
+    const saved = useBudgetStore
+      .getState()
+      .provisionPlan.items.find((i) => i.displayName === 'Meta acotada');
+    expect(saved?.periodMonths).toBe(1200);
+  });
 });

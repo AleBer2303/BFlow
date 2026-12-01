@@ -27,6 +27,16 @@ public struct WidgetTrendPointV2: Codable, Hashable, Sendable, Identifiable {
 
 public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
     public static let supportedSchemaVersion = 2
+    public static let maxSafeInteger = 9_007_199_254_740_991
+    public static let minSafeInteger = -maxSafeInteger
+
+    private static func isSafeSigned(_ value: Int) -> Bool {
+        value >= minSafeInteger && value <= maxSafeInteger
+    }
+
+    private static func isSafeNonNegative(_ value: Int) -> Bool {
+        value >= 0 && value <= maxSafeInteger
+    }
 
     public let schemaVersion: Int
     public let updatedAtIso: String
@@ -66,17 +76,43 @@ public struct WidgetSnapshotV2: Codable, Hashable, Sendable {
         schemaVersion == Self.supportedSchemaVersion
             && WidgetDateParsing.parseIso8601(updatedAtIso) != nil
             && WidgetMonthKey.isValid(monthKey)
+            && Self.isSafeNonNegative(plannedIncome)
+            && Self.isSafeNonNegative(receivedIncome)
+            && Self.isSafeNonNegative(pendingIncome)
+            && Self.isSafeNonNegative(plannedExpenses)
+            && Self.isSafeNonNegative(paidExpenses)
+            && Self.isSafeNonNegative(pendingExpenses)
+            && Self.isSafeSigned(netCashFlow)
             && checklistCompleted >= 0
             && checklistTotal >= 0
             && checklistCompleted <= checklistTotal
+            && Self.isSafeNonNegative(totalDebt)
+            && Self.isSafeNonNegative(initialDebt)
+            && Self.isSafeNonNegative(paidDebtThisMonth)
+            && Self.isSafeSigned(reserveBalance)
+            && Self.isSafeSigned(savingsBalance)
+            && Self.isSafeSigned(otherSavingsBalance)
+            && Self.isSafeSigned(totalSavings)
             && !trend.isEmpty
             && trend.count <= 6
+            && trend.allSatisfy {
+                WidgetMonthKey.isValid($0.monthKey)
+                    && Self.isSafeNonNegative($0.receivedIncome)
+                    && Self.isSafeNonNegative($0.paidExpenses)
+                    && Self.isSafeSigned($0.netCashFlow)
+            }
             && pendingItems.count <= 8
+            && pendingItems.allSatisfy { Self.isSafeNonNegative($0.amount) }
     }
 
     /// Progreso pagado de la deuda: (inicial − restante) / inicial, acotado a 0...1.
     public var debtPaidFraction: Double {
-        guard initialDebt > 0 else { return 0 }
+        guard initialDebt > 0,
+              totalDebt >= 0,
+              Self.isSafeNonNegative(initialDebt),
+              Self.isSafeNonNegative(totalDebt) else {
+            return 0
+        }
         let paid = max(0, initialDebt - totalDebt)
         return min(1, Double(paid) / Double(initialDebt))
     }

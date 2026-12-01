@@ -21,12 +21,16 @@ import {
   useBFlowTheme,
   usePrimaryActionLook,
 } from '../../../design-system';
-import { formatGroupedIntegerInput, parseDigitsInput } from '../../../domain';
+import {
+  formatGroupedIntegerInput,
+  isValidSingleMoneyAmount,
+  parseDigitsInput,
+} from '../../../domain';
 
 /** Reads a grouped amount ("1.500.000"); null if it is not a safe non-negative integer. */
 function parseBalanceInput(value: string): number | null {
   const parsed = parseDigitsInput(value);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  return isValidSingleMoneyAmount(parsed, { allowZero: true }) ? parsed : null;
 }
 
 export interface NewSavingsBucketFormProps {

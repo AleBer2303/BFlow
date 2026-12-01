@@ -352,7 +352,7 @@ export function recalculateProvisionPlan(items: readonly ProvisionItemSpec[]): P
       .filter((i) => i.kind === 'target_goal')
       .map((i) => i.targetAmountCop ?? i.monthlyAmountCop)
   );
-  const totalWithTargetGoalCop = recurringMonthlyTotalCop + goalsTotalCop;
+  const totalWithTargetGoalCop = sumMoneyIntegers([recurringMonthlyTotalCop, goalsTotalCop]);
   return {
     items: normalizedItems,
     recurringMonthlyTotalCop,

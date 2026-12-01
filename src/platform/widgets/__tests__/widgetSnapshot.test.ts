@@ -209,3 +209,26 @@ describe('platform/widgets — integración con el store', () => {
     expect((await syncWidgetSnapshot(second)).skippedRedundantWrite).toBe(true);
   });
 });
+
+describe('platform/widgets — SEC-10 Swift & Zod safe-integer bounds', () => {
+  it('rejects negative debt or unsafe integers in widgetSnapshotV2Schema', () => {
+    const valid = buildWidgetSnapshot(goldenInput());
+    expect(() => widgetSnapshotV2Schema.parse({ ...valid, totalDebt: -1 })).toThrow();
+    expect(() => widgetSnapshotV2Schema.parse({ ...valid, initialDebt: -1 })).toThrow();
+    expect(() =>
+      widgetSnapshotV2Schema.parse({ ...valid, netCashFlow: Number.MAX_SAFE_INTEGER + 1 })
+    ).toThrow();
+  });
+
+  it('verifies WidgetSnapshotModels.swift enforces ±9_007_199_254_740_991 and non-negative debt guards', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as { readFileSync: (p: string, enc: string) => string };
+    const swift = fs.readFileSync('targets/widgets/WidgetSnapshotModels.swift', 'utf8');
+    expect(swift).toContain('public static let maxSafeInteger = 9_007_199_254_740_991');
+    expect(swift).toContain('Self.isSafeNonNegative(totalDebt)');
+    expect(swift).toContain('Self.isSafeNonNegative(initialDebt)');
+    expect(swift).toContain('Self.isSafeSigned(netCashFlow)');
+    expect(swift).toContain('pendingItems.allSatisfy { Self.isSafeNonNegative($0.amount) }');
+    expect(swift).toContain('totalDebt >= 0');
+  });
+});

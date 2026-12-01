@@ -20,7 +20,12 @@ import {
   useBFlowTheme,
   usePrimaryActionLook,
 } from '../../../design-system';
-import { formatGroupedIntegerInput, parseDigitsInput } from '../../../domain';
+import {
+  formatGroupedIntegerInput,
+  isValidSingleMoneyAmount,
+  MAX_PROJECTION_MONTHS,
+  parseDigitsInput,
+} from '../../../domain';
 import type { SaveProvisionItemInput } from '../../budget/store/useBudgetStore';
 
 type ProvisionKind = 'recurring' | 'target_goal';
@@ -68,10 +73,10 @@ export const ProvisionItemForm = React.memo(function ProvisionItemForm({
     const parsedAmount = parseDigitsInput(amount);
     const parsedMonths = parseDigitsInput(months);
     if (
-      !Number.isSafeInteger(parsedAmount) ||
-      parsedAmount <= 0 ||
+      !isValidSingleMoneyAmount(parsedAmount) ||
       !Number.isSafeInteger(parsedMonths) ||
-      parsedMonths < 1
+      parsedMonths < 1 ||
+      parsedMonths > MAX_PROJECTION_MONTHS
     ) {
       return null;
     }
@@ -84,13 +89,17 @@ export const ProvisionItemForm = React.memo(function ProvisionItemForm({
       return;
     }
     const parsedAmount = parseDigitsInput(amount);
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+    if (!isValidSingleMoneyAmount(parsedAmount)) {
       setError('Ingresa un monto entero válido mayor a 0.');
       return;
     }
     const parsedMonths = parseDigitsInput(months, 1);
-    if (!Number.isSafeInteger(parsedMonths) || parsedMonths < 1) {
-      setError('El periodo en meses debe ser un entero mayor o igual a 1.');
+    if (
+      !Number.isSafeInteger(parsedMonths) ||
+      parsedMonths < 1 ||
+      parsedMonths > MAX_PROJECTION_MONTHS
+    ) {
+      setError('El periodo en meses debe ser un entero entre 1 y 1.200.');
       return;
     }
 
@@ -236,6 +245,7 @@ export const ProvisionItemForm = React.memo(function ProvisionItemForm({
             if (error) setError(null);
           }}
           keyboardType="number-pad"
+          maxLength={5}
           placeholder="Ej. 1 mensual, 12 anual"
         />
         {monthlyPreview !== null ? (

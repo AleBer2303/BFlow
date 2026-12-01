@@ -9,6 +9,12 @@ export const DEFAULT_APP_TIMEZONE = 'America/Bogota' as const;
 /** @deprecated use DEFAULT_APP_TIMEZONE */
 export const BOGOTA_TIMEZONE = DEFAULT_APP_TIMEZONE;
 
+/** Maximum projection horizon in months (100 years). */
+export const MAX_HORIZON_MONTHS = 1200;
+export const MAX_PROJECTION_MONTHS = MAX_HORIZON_MONTHS;
+/** Maximum 4-digit year supported by YYYY-MM monthKeys. */
+export const MAX_MONTH_KEY_YEAR = 9999;
+
 const STANDARD_UTC_OFFSET_MS = -5 * 60 * 60 * 1000;
 const MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -74,9 +80,14 @@ export function addMonthsToMonthKey(monthKey: string, deltaMonths: number): stri
 
   const totalMonths = year * 12 + monthIndex + deltaMonths;
   const targetYear = Math.floor(totalMonths / 12);
+  if (targetYear < 0 || targetYear > MAX_MONTH_KEY_YEAR) {
+    throw new RangeError(
+      `Resulting year ${targetYear} is outside supported YYYY-MM bounds (0000..${MAX_MONTH_KEY_YEAR}).`
+    );
+  }
   const targetMonth = ((totalMonths % 12) + 12) % 12;
 
-  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}`;
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}`;
 }
 
 const MONTH_NAMES_ES = [

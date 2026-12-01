@@ -53,16 +53,16 @@ export function calculateMonthlyBudgetSummary(
     expenseEntries.filter((e) => e.group === 'variable')
   );
 
-  const plannedIncome = fixedIncomes.planned + variableIncomes.planned;
-  const receivedIncome = fixedIncomes.paid + variableIncomes.paid;
-  const pendingIncome = fixedIncomes.pending + variableIncomes.pending;
+  const plannedIncome = sumMoneyIntegers([fixedIncomes.planned, variableIncomes.planned]);
+  const receivedIncome = sumMoneyIntegers([fixedIncomes.paid, variableIncomes.paid]);
+  const pendingIncome = sumMoneyIntegers([fixedIncomes.pending, variableIncomes.pending]);
 
-  const plannedExpenses = fixedExpenses.planned + variableExpenses.planned;
-  const paidExpenses = fixedExpenses.paid + variableExpenses.paid;
-  const pendingExpenses = fixedExpenses.pending + variableExpenses.pending;
+  const plannedExpenses = sumMoneyIntegers([fixedExpenses.planned, variableExpenses.planned]);
+  const paidExpenses = sumMoneyIntegers([fixedExpenses.paid, variableExpenses.paid]);
+  const pendingExpenses = sumMoneyIntegers([fixedExpenses.pending, variableExpenses.pending]);
 
-  const netCashFlow = receivedIncome - paidExpenses;
-  const projectedNetFlow = plannedIncome - plannedExpenses;
+  const netCashFlow = sumMoneyIntegers([receivedIncome, -paidExpenses]);
+  const projectedNetFlow = sumMoneyIntegers([plannedIncome, -plannedExpenses]);
 
   return {
     monthKey,

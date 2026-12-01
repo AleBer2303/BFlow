@@ -341,5 +341,20 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
         accountRole: 'purchase',
       });
     });
+
+    it('throws TypeError via sumMoneyIntegers if account balance overflows MAX_SAFE_INTEGER', () => {
+      const hugeAccount: FinancialAccount = {
+        ...NOMINA,
+        openingBalance: Number.MAX_SAFE_INTEGER,
+      };
+      const deposit = entry({
+        accountId: NOMINA.id,
+        type: 'income',
+        actualAmount: 10,
+      });
+      expect(() =>
+        calculateFinancialAccountMonthSummary(hugeAccount, [deposit], '2026-10')
+      ).toThrow(TypeError);
+    });
   });
 });

@@ -104,6 +104,24 @@ describe('domain/debts — Debt Calculator & Payoff Projections', () => {
       estimatedPayoffMonthKey: null,
     });
 
+    // Horizon > 1200 months returns null estimatedPayoffMonthKey without throwing
+    expect(projectDebtPayoff(1_201_000, 1_000, '2026-10')).toEqual({
+      remainingMonths: 1201,
+      estimatedPayoffMonthKey: null,
+    });
+
+    // Horizon == 1200 months within 4-digit year still resolves
+    expect(projectDebtPayoff(1_200_000, 1_000, '2026-10')).toEqual({
+      remainingMonths: 1200,
+      estimatedPayoffMonthKey: '2126-10',
+    });
+
+    // Projected year > 9999 returns null estimatedPayoffMonthKey without throwing
+    expect(projectDebtPayoff(12_000, 1_000, '9999-06')).toEqual({
+      remainingMonths: 12,
+      estimatedPayoffMonthKey: null,
+    });
+
     // Unchecked installment entry produces inactive payments
     const uncheckedEntries = uncompleteMovement(sampleEntries, '2026-10_exp_loan_installment');
     const summaryWithoutEntry = calculateDebtsSummary(debts, [], '2026-10');

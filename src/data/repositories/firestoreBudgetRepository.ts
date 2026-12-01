@@ -94,11 +94,13 @@ import {
   type PendingSetWrite,
 } from './batchWrites';
 import {
+  DEFAULT_DEBT_LENDER_FALLBACK,
   EMPTY_PROVISION_PLAN,
   ensureStandardSavingsBuckets,
   generateDataRevision,
   reconstructClosedMonthBalances,
   safeParseList,
+  safeParseSingle,
 } from './budgetRepositoryShared';
 import type {
   AddMonthEntryContext,
@@ -550,7 +552,11 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       if (!entrySnap.exists()) {
         throw new Error(`Entry ${entryId} not found for user ${uid}`);
       }
-      currentEntry = parseMonthEntryFromFirestore(entrySnap.data());
+      const parsedEntry = safeParseSingle(entrySnap.data(), parseMonthEntryFromFirestore);
+      if (!parsedEntry) {
+        throw new Error(`Entry ${entryId} has invalid data for user ${uid}`);
+      }
+      currentEntry = parsedEntry;
     }
 
     if (currentEntry.monthKey !== monthKey) {
@@ -561,7 +567,7 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       const conceptRef = doc(this.db, 'users', uid, 'concepts', currentEntry.conceptId);
       const conceptSnap = await getDoc(conceptRef);
       concept = conceptSnap.exists()
-        ? parseConceptFromFirestore(conceptSnap.data())
+        ? safeParseSingle(conceptSnap.data(), parseConceptFromFirestore)
         : null;
     }
 
@@ -629,11 +635,11 @@ export class FirestoreBudgetRepository implements BudgetRepository {
               collection(this.db, 'users', uid, 'entries'),
               where('monthKey', '==', input.monthKey)
             )
-          ).then((snap) => snap.docs.map((d) => parseMonthEntryFromFirestore(d.data()))),
+          ).then((snap) => safeParseList(snap.docs, parseMonthEntryFromFirestore)),
       context?.concepts
         ? Promise.resolve([...context.concepts])
         : getDocs(collection(this.db, 'users', uid, 'concepts')).then((snap) =>
-            snap.docs.map((d) => parseConceptFromFirestore(d.data()))
+            safeParseList(snap.docs, parseConceptFromFirestore)
           ),
     ]);
 
@@ -694,13 +700,15 @@ export class FirestoreBudgetRepository implements BudgetRepository {
     if (!entry) {
       const snap = await getDoc(entryRef);
       if (!snap.exists()) return;
-      entry = parseMonthEntryFromFirestore(snap.data());
+      const parsed = safeParseSingle(snap.data(), parseMonthEntryFromFirestore);
+      if (!parsed) return;
+      entry = parsed;
     }
 
     if (!concept) {
       const conceptSnap = await getDoc(doc(this.db, 'users', uid, 'concepts', entry.conceptId));
       concept = conceptSnap.exists()
-        ? parseConceptFromFirestore(conceptSnap.data())
+        ? (safeParseSingle(conceptSnap.data(), parseConceptFromFirestore) ?? undefined)
         : undefined;
     }
 
@@ -1032,14 +1040,10 @@ export class FirestoreBudgetRepository implements BudgetRepository {
   async saveConcept(uid: string, concept: Concept): Promise<void> {
     await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
       const conceptRef = doc(this.db, 'users', uid, 'concepts', concept.id);
-      batch.set(
-        conceptRef,
-        {
-          ...serializeConceptForFirestore(concept),
-          updatedAt,
-        },
-        { merge: true }
-      );
+      batch.set(conceptRef, {
+        ...serializeConceptForFirestore(concept),
+        updatedAt,
+      });
     });
   }
 
@@ -1053,14 +1057,13 @@ export class FirestoreBudgetRepository implements BudgetRepository {
   async saveDebt(uid: string, debt: Debt): Promise<void> {
     await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
       const debtRef = doc(this.db, 'users', uid, 'debts', debt.id);
-      batch.set(
-        debtRef,
-        {
-          ...serializeDebtForFirestore(debt),
-          updatedAt,
-        },
-        { merge: true }
-      );
+      batch.set(debtRef, {
+        ...serializeDebtForFirestore({
+          ...debt,
+          lender: debt.lender.trim() || DEFAULT_DEBT_LENDER_FALLBACK,
+        }),
+        updatedAt,
+      });
     });
   }
 
@@ -1134,19 +1137,18 @@ export class FirestoreBudgetRepository implements BudgetRepository {
         : bucketId === 'savings'
           ? 'Fondo Ahorros'
           : bucketId;
+    const serializedBucket = serializeSavingsBucketForFirestore({
+      id: bucketId,
+      name: (bucketName ?? defaultName).trim() || defaultName,
+      openingBalance: Math.max(0, Math.round(openingBalanceCop)),
+      monthKey,
+    });
     await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
       const bucketRef = doc(this.db, 'users', uid, 'savingsBuckets', bucketId);
-      batch.set(
-        bucketRef,
-        {
-          id: bucketId,
-          name: bucketName ?? defaultName,
-          openingBalance: Math.max(0, Math.round(openingBalanceCop)),
-          monthKey,
-          updatedAt,
-        },
-        { merge: true }
-      );
+      batch.set(bucketRef, {
+        ...serializedBucket,
+        updatedAt,
+      });
     });
   }
 
@@ -1181,15 +1183,11 @@ export class FirestoreBudgetRepository implements BudgetRepository {
   async saveProvisionPlan(uid: string, plan: ProvisionPlan): Promise<void> {
     await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
       const planRef = doc(this.db, 'users', uid, 'provisionPlans', PROVISION_PLAN_DOC_ID);
-      batch.set(
-        planRef,
-        {
-          id: PROVISION_PLAN_DOC_ID,
-          ...serializeProvisionPlanForFirestore(plan),
-          updatedAt,
-        },
-        { merge: true }
-      );
+      batch.set(planRef, {
+        id: PROVISION_PLAN_DOC_ID,
+        ...serializeProvisionPlanForFirestore(plan),
+        updatedAt,
+      });
     });
   }
 

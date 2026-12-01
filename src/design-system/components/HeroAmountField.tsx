@@ -8,7 +8,10 @@
 
 import React, { useState } from 'react';
 import { View, type TextInputProps } from 'react-native';
-import { formatGroupedIntegerInput } from '../../domain/money/money';
+import {
+  formatGroupedIntegerInput,
+  MAX_SINGLE_MONEY_INPUT_LENGTH,
+} from '../../domain/money/money';
 import { useBFlowTheme } from '../theme/ThemeContext';
 import { AppTextInput } from './AppTextInput';
 import { AppText } from './Typography';
@@ -26,6 +29,7 @@ export interface HeroAmountFieldProps {
   inputTestID: string;
   containerTestID?: string;
   accessibilityLabel?: string;
+  maxLength?: number;
   onFocus?: TextInputProps['onFocus'];
   onBlur?: TextInputProps['onBlur'];
 }
@@ -38,6 +42,7 @@ export function HeroAmountField({
   inputTestID,
   containerTestID,
   accessibilityLabel,
+  maxLength,
   onFocus,
   onBlur,
 }: HeroAmountFieldProps): React.JSX.Element {
@@ -125,6 +130,7 @@ export function HeroAmountField({
               onBlur?.(event);
             }}
             keyboardType="number-pad"
+            maxLength={maxLength ?? MAX_SINGLE_MONEY_INPUT_LENGTH}
             placeholder="0"
             placeholderTextColor={colors.text.muted}
             selectionColor={toneColor}

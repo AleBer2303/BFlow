@@ -6,9 +6,37 @@
  * Formats integers deterministically into "$ 1.080.000" (or "-$ 450.000" for negatives).
  */
 
+/**
+ * Maximum single monetary entry amount (13 digits). Allows summing ~900 entries
+ * without exceeding `Number.MAX_SAFE_INTEGER` (9_007_199_254_740_991).
+ */
+export const MAX_SINGLE_MONEY_AMOUNT = 9_999_999_999_999;
+
+/**
+ * Maximum character length for formatted grouped integer inputs ("9.999.999.999.999").
+ */
+export const MAX_MONEY_INPUT_LENGTH = 17;
+export const MAX_SINGLE_MONEY_INPUT_LENGTH = MAX_MONEY_INPUT_LENGTH;
+
 export interface CurrencyFormatOptions {
   symbol?: string;
   thousandsSeparator?: string;
+}
+
+/**
+ * Validates that a monetary amount is a safe integer within the single-item domain bound.
+ */
+export function isValidSingleMoneyAmount(
+  amount: number,
+  options?: { allowZero?: boolean }
+): boolean {
+  const min = options?.allowZero ? 0 : 1;
+  return (
+    typeof amount === 'number' &&
+    Number.isSafeInteger(amount) &&
+    amount >= min &&
+    amount <= MAX_SINGLE_MONEY_AMOUNT
+  );
 }
 
 /**

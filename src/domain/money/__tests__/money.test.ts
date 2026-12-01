@@ -6,6 +6,9 @@ import {
   formatCurrencyCompact,
   formatGroupedIntegerInput,
   formatSignedCurrency,
+  isValidSingleMoneyAmount,
+  MAX_SINGLE_MONEY_AMOUNT,
+  MAX_SINGLE_MONEY_INPUT_LENGTH,
   parseCopInteger,
   parseCurrencyInteger,
   sumMoneyIntegers,
@@ -90,5 +93,58 @@ describe('formatGroupedIntegerInput', () => {
     expect(formatGroupedIntegerInput(1_000_000)).toBe('1.000.000');
     expect(formatGroupedIntegerInput(-100)).toBe('');
     expect(formatGroupedIntegerInput(Number.NaN)).toBe('');
+  });
+});
+
+describe('SEC-10 single-entry money bounds', () => {
+  it('enforces MAX_SINGLE_MONEY_AMOUNT and MAX_SINGLE_MONEY_INPUT_LENGTH', () => {
+    expect(MAX_SINGLE_MONEY_AMOUNT).toBe(9_999_999_999_999);
+    expect(MAX_SINGLE_MONEY_INPUT_LENGTH).toBe(17);
+    expect(isValidSingleMoneyAmount(1)).toBe(true);
+    expect(isValidSingleMoneyAmount(MAX_SINGLE_MONEY_AMOUNT)).toBe(true);
+    expect(isValidSingleMoneyAmount(0)).toBe(false);
+    expect(isValidSingleMoneyAmount(0, { allowZero: true })).toBe(true);
+    expect(isValidSingleMoneyAmount(MAX_SINGLE_MONEY_AMOUNT + 1)).toBe(false);
+    expect(isValidSingleMoneyAmount(-1, { allowZero: true })).toBe(false);
+    expect(isValidSingleMoneyAmount(100.5)).toBe(false);
+    expect(isValidSingleMoneyAmount(Number.NaN)).toBe(false);
+  });
+
+  it('throws TypeError when sumMoneyIntegers overflows Number.MAX_SAFE_INTEGER', () => {
+    expect(() => sumMoneyIntegers([Number.MAX_SAFE_INTEGER, 1])).toThrow(TypeError);
+  });
+
+  it('throws TypeError when calculateMonthlyBudgetSummary overflows Number.MAX_SAFE_INTEGER', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { calculateMonthlyBudgetSummary } = require('../../budget/budgetCalculator') as typeof import('../../budget/budgetCalculator');
+    expect(() =>
+      calculateMonthlyBudgetSummary(
+        [
+          {
+            id: 'e1',
+            monthKey: '2026-10',
+            conceptId: 'c1',
+            conceptName: 'Ingreso 1',
+            type: 'income',
+            group: 'fixed',
+            plannedAmount: Number.MAX_SAFE_INTEGER,
+            actualAmount: Number.MAX_SAFE_INTEGER,
+            status: 'completed',
+          },
+          {
+            id: 'e2',
+            monthKey: '2026-10',
+            conceptId: 'c2',
+            conceptName: 'Ingreso 2',
+            type: 'income',
+            group: 'variable',
+            plannedAmount: 1,
+            actualAmount: 1,
+            status: 'completed',
+          },
+        ],
+        '2026-10'
+      )
+    ).toThrow(TypeError);
   });
 });

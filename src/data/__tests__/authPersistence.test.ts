@@ -39,6 +39,7 @@ describe('Firebase Auth Persistence resolution & SecureStore Encryption (R-02 & 
 
     const fakeSecureStore = {
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+      WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
       getItem: jest.fn((key: string) => secureStoreMap.get(key) ?? null),
       setItem: jest.fn((key: string, val: string) => {
         secureStoreMap.set(key, val);
@@ -145,6 +146,7 @@ describe('Firebase Auth Persistence resolution & SecureStore Encryption (R-02 & 
     jest.isolateModules(() => {
       jest.doMock('expo-secure-store', () => ({
         AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
       }));
       jest.doMock('expo-sqlite/kv-store', () => ({
         __esModule: true,
@@ -167,6 +169,7 @@ describe('Firebase Auth Persistence resolution & SecureStore Encryption (R-02 & 
     const secureStoreMap = new Map<string, string>();
     const fakeSecureStore = {
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+      WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
       getItem: jest.fn((key: string) => secureStoreMap.get(key) ?? null),
       setItem: jest.fn((key: string, val: string) => {
         secureStoreMap.set(key, val);
@@ -214,5 +217,84 @@ describe('Firebase Auth Persistence resolution & SecureStore Encryption (R-02 & 
     expect(await capturedStorage!.getItem('firebase:authUser:large')).toBe(largePayload);
     await capturedStorage!.removeItem('firebase:authUser:large');
     expect(await capturedStorage!.getItem('firebase:authUser:large')).toBeNull();
+  });
+
+  it('SEC-11: usa WHEN_UNLOCKED_THIS_DEVICE_ONLY, migra desde AFTER_FIRST_UNLOCK y serializa remove + set', async () => {
+    const byAccessibility = new Map<number, Map<string, string>>([
+      [1, new Map()],
+      [2, new Map()],
+    ]);
+    let capturedStorage: {
+      getItem(key: string): Promise<string | null>;
+      setItem(key: string, value: string): Promise<void>;
+      removeItem(key: string): Promise<void>;
+    } | null = null;
+    const seenAccessLevels: Array<number | undefined> = [];
+
+    jest.isolateModules(() => {
+      jest.doMock('expo-secure-store', () => ({
+        AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
+        getItem: jest.fn((k: string) => byAccessibility.get(2)?.get(k) ?? null),
+        setItem: jest.fn((k: string, v: string) => {
+          byAccessibility.get(2)?.set(k, v);
+        }),
+        getItemAsync: jest.fn(async (k: string, opts?: { keychainAccessible?: number }) => {
+          seenAccessLevels.push(opts?.keychainAccessible);
+          return byAccessibility.get(opts?.keychainAccessible ?? 2)?.get(k) ?? null;
+        }),
+        setItemAsync: jest.fn(
+          async (k: string, v: string, opts?: { keychainAccessible?: number }) => {
+            seenAccessLevels.push(opts?.keychainAccessible);
+            byAccessibility.get(opts?.keychainAccessible ?? 2)?.set(k, v);
+          }
+        ),
+        deleteItemAsync: jest.fn(async (k: string, opts?: { keychainAccessible?: number }) => {
+          await new Promise((r) => setTimeout(r, 15));
+          byAccessibility.get(opts?.keychainAccessible ?? 2)?.delete(k);
+        }),
+      }));
+      jest.doMock('expo-sqlite/kv-store', () => ({
+        __esModule: true,
+        default: {
+          getItem: async () => null,
+          setItem: async () => {},
+          removeItem: async () => {},
+        },
+      }));
+      jest.doMock('firebase/auth', () => ({
+        inMemoryPersistence: { type: 'NONE' },
+        getReactNativePersistence: (storage: typeof capturedStorage) => {
+          capturedStorage = storage;
+          return { type: 'LOCAL' };
+        },
+      }));
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { resolveFirebaseAuthPersistence: resolveNative } = require('../firebase/authPersistence.native') as {
+        resolveFirebaseAuthPersistence: () => Persistence;
+      };
+      resolveNative();
+    });
+
+    const key = 'firebase:authUser:sec11:[DEFAULT]';
+    const safeKey = 'firebase_authUser_sec11__DEFAULT_';
+
+    // Simula un registro legado guardado bajo AFTER_FIRST_UNLOCK (1)
+    await capturedStorage!.setItem(key, '{"uid":"legacy"}');
+    const encryptedVal = byAccessibility.get(2)!.get(safeKey)!;
+    byAccessibility.get(2)!.delete(safeKey);
+    byAccessibility.get(1)!.set(safeKey, encryptedVal);
+
+    expect(await capturedStorage!.getItem(key)).toBe('{"uid":"legacy"}');
+    expect(byAccessibility.get(2)!.get(safeKey)).toBe(encryptedVal);
+    expect(seenAccessLevels).toContain(2);
+    expect(seenAccessLevels).toContain(1);
+
+    // Carrera removeItem + setItem inmediato: el valor nuevo debe persistir
+    const pRemove = capturedStorage!.removeItem(key);
+    const pSet = capturedStorage!.setItem(key, '{"uid":"fresh"}');
+    await Promise.all([pRemove, pSet]);
+    expect(await capturedStorage!.getItem(key)).toBe('{"uid":"fresh"}');
   });
 });

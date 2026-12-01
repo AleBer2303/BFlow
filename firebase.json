@@ -10,7 +10,7 @@
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "BFlow",
-        "supportEmail": "abernalg2303@gmail.com"
+        "supportEmail": "support@bflow.example"
       }
     }
   },

@@ -45,6 +45,7 @@ import {
   loadPersistedAccount,
   savePersistedAccount,
 } from '../../../../platform/storage/accountCache';
+import { readAmountsHiddenPreference } from '../../../../platform/storage/amountPrivacyPreference';
 import {
   getPendingOfflineWritesCount,
 } from '../../../../platform/storage/offlineWriteQueue';
@@ -466,6 +467,7 @@ function runWidgetSync(state: BudgetStoreState): Promise<WidgetSyncResult> {
       debtsByMonth: state.debtsByMonth,
       savingsBucketsByMonth: state.savingsBucketsByMonth,
       closedSnapshots: state.closedSnapshots,
+      amountsHidden: readAmountsHiddenPreference(),
     });
     // Otros dispositivos ven el cambio en sus widgets sin abrir la app (ADR 0021). Mientras se
     // carga la nube, el estado puede venir de una caché vieja: no se sube para no pisar un

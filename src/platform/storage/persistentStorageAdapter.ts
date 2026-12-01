@@ -21,6 +21,7 @@ import {
   encryptStorageValue,
   generateSecretToken256,
   isEncryptedStoragePayload,
+  isLegacyEncryptedStoragePayload,
 } from './storageCipher';
 
 export type { RawStorageBackend };
@@ -112,7 +113,7 @@ function readPreservedDeviceEntries(): Map<string, string> {
           ? inMemorySecretToken
           : activeBackend.getItem(DEVICE_SECRET_TOKEN_KEY);
         if (isValidSecretToken(token)) {
-          const decrypted = decryptStorageValue(raw, token);
+          const decrypted = decryptStorageValue(raw, token, undefined, key);
           if (decrypted !== null) {
             preserved.set(key, decrypted);
           }
@@ -164,7 +165,7 @@ export function rotateDeviceSecretToken(): string | null {
     for (const [key, serialized] of preservedDeviceEntries) {
       memoryStore.set(key, serialized);
       try {
-        activeBackend.setItem(key, encryptStorageValue(serialized, nextToken));
+        activeBackend.setItem(key, encryptStorageValue(serialized, nextToken, undefined, key));
       } catch {
         // Ignore re-encryption write error
       }
@@ -175,19 +176,23 @@ export function rotateDeviceSecretToken(): string | null {
 
 /**
  * Encrypts a raw string using the active derived key (`pepper + deviceSecretToken`).
+ * When `storageKey` is provided, produces `enc:v2:` with `storageKey` authenticated as AAD.
  */
-export function encryptRawStringForStorage(plainText: string): string {
+export function encryptRawStringForStorage(plainText: string, storageKey?: string): string {
   const secretToken = getOrCreateDeviceSecretToken();
-  return encryptStorageValue(plainText, secretToken);
+  return encryptStorageValue(plainText, secretToken, undefined, storageKey);
 }
 
 /**
  * Decrypts a raw string using the active derived key (`pepper + deviceSecretToken`).
- * Returns `null` if the HMAC tag or format is invalid.
+ * Returns `null` if the HMAC tag, key AAD, or format is invalid.
  */
-export function decryptRawStringFromStorage(storedValue: string): string | null {
+export function decryptRawStringFromStorage(
+  storedValue: string,
+  storageKey?: string
+): string | null {
   const secretToken = getOrCreateDeviceSecretToken();
-  return decryptStorageValue(storedValue, secretToken);
+  return decryptStorageValue(storedValue, secretToken, undefined, storageKey);
 }
 
 /**
@@ -235,14 +240,21 @@ export const persistentStorage: BFlowStorageAdapter = {
       }
 
       if (isEncryptedStoragePayload(raw)) {
-        const decrypted = decryptRawStringFromStorage(raw);
+        const decrypted = decryptRawStringFromStorage(raw, key);
         if (decrypted === null) {
-          // Tampered ciphertext or rotated key -> purge corrupted entry
+          // Tampered ciphertext, mismatched key AAD, or rotated key -> purge corrupted entry
           activeBackend.removeItem(key);
           return null;
         }
         const parsed = JSON.parse(decrypted) as T;
         memoryStore.set(key, decrypted);
+        if (isLegacyEncryptedStoragePayload(raw)) {
+          try {
+            activeBackend.setItem(key, encryptRawStringForStorage(decrypted, key));
+          } catch {
+            // Ignore v1 -> v2 migration write error
+          }
+        }
         return parsed;
       }
 
@@ -250,7 +262,7 @@ export const persistentStorage: BFlowStorageAdapter = {
       const parsed = JSON.parse(raw) as T;
       memoryStore.set(key, raw);
       try {
-        activeBackend.setItem(key, encryptRawStringForStorage(raw));
+        activeBackend.setItem(key, encryptRawStringForStorage(raw, key));
       } catch {
         // Ignore migration write error
       }
@@ -270,7 +282,7 @@ export const persistentStorage: BFlowStorageAdapter = {
     try {
       const serialized = JSON.stringify(value);
       memoryStore.set(key, serialized);
-      const encrypted = encryptRawStringForStorage(serialized);
+      const encrypted = encryptRawStringForStorage(serialized, key);
       activeBackend.setItem(key, encrypted);
     } catch {
       // Storage quota exceeded or serialization error
@@ -316,7 +328,7 @@ export const sharedDeviceStorage: Pick<BFlowStorageAdapter, 'getItem' | 'setItem
       const raw = activeBackend.getItem(key);
       if (raw !== null && raw.length > 0) {
         if (isEncryptedStoragePayload(raw)) {
-          const decrypted = decryptRawStringFromStorage(raw);
+          const decrypted = decryptRawStringFromStorage(raw, key);
           if (decrypted === null) {
             activeBackend.removeItem(key);
             return null;

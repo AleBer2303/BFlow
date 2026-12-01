@@ -3,8 +3,8 @@
  *
  * Persistent FIFO offline write queue for BFlow (ADR 0017, ADR 0035, R-07, R-08, R-09).
  *
- * In native runtimes (iOS/Android Hermes), Firestore lacks IndexedDB and uses memoryLocalCache,
- * meaning writes made offline are kept in RAM and lost upon app restart.
+ * Both native runtimes (iOS/Android Hermes) and Web use Firestore `memoryLocalCache()`
+ * (ADR 0040), meaning Firestore does not persist unencrypted offline writes in IndexedDB.
  *
  * This module persists pending mutations into encrypted persistentStorage (expo-sqlite/kv-store in native),
  * drains them in FIFO order upon reconnection or app foregrounding, and coordinates with
@@ -568,6 +568,7 @@ export function isOfflineOrTimeoutError(error: unknown): boolean {
 
 export interface ExecuteCloudWriteOptions<T = void> {
   uid: string;
+  getCurrentUid?: () => string | undefined;
   operation: QueuedWriteRequest;
   performCloudWrite: () => Promise<T>;
   rollback: () => void;
@@ -591,6 +592,7 @@ export async function executeOptimisticCloudWrite<T = void>(
 ): Promise<{ status: 'synced' | 'queued' | 'rejected'; error?: unknown; result?: T }> {
   const {
     uid,
+    getCurrentUid,
     operation,
     performCloudWrite,
     rollback,
@@ -600,6 +602,8 @@ export async function executeOptimisticCloudWrite<T = void>(
     setStoreState,
     onWidgetSync,
   } = options;
+
+  const isSameSession = (): boolean => !getCurrentUid || getCurrentUid() === uid;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -614,6 +618,9 @@ export async function executeOptimisticCloudWrite<T = void>(
   try {
     const result = await Promise.race([performCloudWrite(), timeoutPromise]);
     if (timer) clearTimeout(timer);
+    if (!isSameSession()) {
+      return { status: 'synced', result };
+    }
     onSuccess?.(result);
 
     const pendingCount = getPendingOfflineWritesCount(uid);
@@ -624,6 +631,9 @@ export async function executeOptimisticCloudWrite<T = void>(
     return { status: 'synced', result };
   } catch (error) {
     if (timer) clearTimeout(timer);
+    if (!isSameSession()) {
+      return { status: 'rejected', error };
+    }
 
     if (isPermanentCloudError(error)) {
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -665,10 +675,16 @@ export async function executeOptimisticCloudWrite<T = void>(
  * If an operation fails with a transient offline error, draining stops until the next reconnect attempt.
  * `discarded` counts stored operations dropped as invalid (see `loadOfflineWriteQueue`).
  */
-let isDrainingQueue = false;
+const drainingByUid = new Map<string, boolean>();
 
-export function isOfflineQueueDraining(): boolean {
-  return isDrainingQueue;
+export function isOfflineQueueDraining(uid?: string): boolean {
+  if (uid) {
+    return drainingByUid.get(uid) === true;
+  }
+  for (const active of drainingByUid.values()) {
+    if (active) return true;
+  }
+  return false;
 }
 
 export interface DrainOfflineWriteQueueResult {
@@ -677,28 +693,42 @@ export interface DrainOfflineWriteQueueResult {
   discarded: number;
 }
 
+export interface DrainOfflineWriteQueueOptions {
+  isSessionActive?: () => boolean;
+}
+
 export async function drainOfflineWriteQueue(
   uid: string,
-  repo: FirestoreBudgetRepository
+  repo: FirestoreBudgetRepository,
+  options?: DrainOfflineWriteQueueOptions
 ): Promise<DrainOfflineWriteQueueResult> {
-  if (!uid || isDrainingQueue) {
+  const isSessionStillActive = (): boolean =>
+    !options?.isSessionActive || options.isSessionActive();
+
+  if (!uid || drainingByUid.get(uid) || !isSessionStillActive()) {
     return { processed: 0, remaining: getPendingOfflineWritesCount(uid), discarded: 0 };
   }
 
-  isDrainingQueue = true;
+  drainingByUid.set(uid, true);
   let processed = 0;
   const attempted = new Set<string>();
 
   try {
     for (;;) {
+      if (!isSessionStillActive()) break;
       const op = loadOfflineWriteQueue(uid)[0];
       if (!op || attempted.has(op.id)) break;
       attempted.add(op.id);
       try {
         await executeQueuedOperation(uid, op, repo);
+        if (!isSessionStillActive()) break;
         dequeueOfflineWrite(uid, op.id);
         processed += 1;
       } catch (err) {
+        if (!isSessionStillActive()) {
+          // Session closed or switched mid-flight: stop without discarding queued operations
+          break;
+        }
         if (isPermanentCloudError(err)) {
           // Discard permanent errors so queue does not get blocked indefinitely
           dequeueOfflineWrite(uid, op.id);
@@ -709,7 +739,7 @@ export async function drainOfflineWriteQueue(
       }
     }
   } finally {
-    isDrainingQueue = false;
+    drainingByUid.delete(uid);
   }
 
   return {

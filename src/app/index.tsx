@@ -8,6 +8,7 @@ import {
 } from '../data/repositories/widgetSnapshotRepository';
 import {
   AmountPrivacyProvider,
+  AppSwitcherPrivacyVeil,
   TabTransition,
   type TabSwitchDirection,
   TabVisibilityProvider,
@@ -19,6 +20,7 @@ import { AnalyticsTab } from '../features/analytics/components/AnalyticsTab';
 import { AccountTab, type AccountTabProps } from '../features/auth/components/AccountTab';
 import { AuthScreen, type AuthScreenProps } from '../features/auth/components/AuthScreen';
 import { EmailVerificationScreen } from '../features/auth/components/EmailVerificationScreen';
+import { handleAuthStateUpdate } from '../features/auth/sessionLifecycle';
 import {
   cancelPendingWidgetSync,
   useBudgetStore,
@@ -58,6 +60,7 @@ import {
   clearPersistedAccount,
   flushPendingPersistedAccount,
 } from '../platform/storage/accountCache';
+import { clearOfflineWriteQueue } from '../platform/storage/offlineWriteQueue';
 import {
   clearWidgetData,
   parseWidgetDeepLinkTab,
@@ -282,20 +285,13 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
     if (process.env.NODE_ENV === 'test' || isDemoModeEnabled()) {
       return;
     }
-    const { authUser: initialUser, setAuthUser } = useBudgetStore.getState();
+    const { authUser: initialUser } = useBudgetStore.getState();
     // Una cuenta sin verificar no lee ni escribe el presupuesto en Firestore (ADR 0026).
     if (initialUser && !requiresEmailVerification(initialUser)) {
       void syncUserCloudAccount(initialUser);
     }
     const unsubscribe = subscribeToAuthUser((restoredUser) => {
-      if (restoredUser) {
-        setAuthUser(restoredUser);
-        if (!requiresEmailVerification(restoredUser)) {
-          void syncUserCloudAccount(restoredUser);
-        }
-      } else {
-        setAuthUser(null);
-      }
+      handleAuthStateUpdate(restoredUser, syncUserCloudAccount);
     });
     return () => unsubscribe();
   }, [syncUserCloudAccount]);
@@ -475,6 +471,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
     clearWidgetData();
     if (outgoingUid) {
       clearPersistedAccount(outgoingUid);
+      clearOfflineWriteQueue(outgoingUid);
     }
     const { clearWorkspaceSession, setSyncStatus } = useBudgetStore.getState();
     clearWorkspaceSession();
@@ -545,6 +542,20 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
     void useBudgetStore.getState().resetFullAccount();
   }, []);
 
+  const handleDeleteAccount = useCallback<NonNullable<AccountTabProps['onDeleteAccount']>>(
+    async (options) => {
+      triggerHaptic('warning');
+      try {
+        await useBudgetStore.getState().deleteUserAccount(options);
+        setAuthErrorMessage(null);
+        setAuthStatusMessage('Tu cuenta y todos tus datos fueron eliminados permanentemente.');
+      } catch (err) {
+        throw new Error(formatAuthError(err, 'No fue posible eliminar tu cuenta.'));
+      }
+    },
+    []
+  );
+
   const accountTabProps = useMemo<AccountTabProps>(
     () => ({
       onSignOut: handleSignOut,
@@ -554,6 +565,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
       onRequestEmailChange: handleAccountRequestEmailChange,
       onSendEmailVerification: handleAccountSendEmailVerification,
       onResetFullAccount: handleResetFullAccount,
+      onDeleteAccount: handleDeleteAccount,
     }),
     [
       handleSignOut,
@@ -563,6 +575,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
       handleAccountRequestEmailChange,
       handleAccountSendEmailVerification,
       handleResetFullAccount,
+      handleDeleteAccount,
     ]
   );
 
@@ -604,8 +617,13 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
 
   // Privacy mode (the eye in Summary) covers every amount of the workspace.
   return (
-    <AmountPrivacyProvider>
+    <AmountPrivacyProvider
+      onAmountsHiddenChange={() => {
+        void syncActiveWidget();
+      }}
+    >
       <WorkspaceShell
+        key={authUser.uid}
         monthLabel={activeMonthLabel}
         activeTab={activeTab}
         contentTab={contentTab}
@@ -627,6 +645,7 @@ export default function PhaseOneHomeScreen(): React.JSX.Element {
           <WorkspaceTabKeepAlive activeTab={contentTab} accountTabProps={accountTabProps} />
         )}
       </WorkspaceShell>
+      <AppSwitcherPrivacyVeil />
     </AmountPrivacyProvider>
   );
 }

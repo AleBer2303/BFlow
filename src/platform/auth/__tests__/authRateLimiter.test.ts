@@ -1,7 +1,9 @@
 import {
   __resetMemoryCacheForTests,
   __setStorageBackendForTests,
+  DEVICE_SECRET_TOKEN_KEY,
   persistentStorage,
+  rotateDeviceSecretToken,
   type RawStorageBackend,
 } from '../../storage/persistentStorageAdapter';
 import {
@@ -141,7 +143,7 @@ describe('authRateLimiter', () => {
 
       failTimes(5);
       const stored = disk.get('bflow.auth.rate_limit.v1') ?? '';
-      expect(stored.startsWith('enc:v1:')).toBe(true);
+      expect(stored.startsWith('enc:v2:')).toBe(true);
       expect(stored).not.toContain('lockedUntilMs');
 
       // Cold start: the in-memory copy is gone and the state is read back from disk.
@@ -223,6 +225,7 @@ describe('authRateLimiter', () => {
       expect(AUTH_COOLDOWN_MS).toEqual({
         password_reset_email: 60_000,
         verification_email: 60_000,
+        email_change_email: 60_000,
         manual_sync: 30_000,
       });
     });
@@ -277,6 +280,146 @@ describe('authRateLimiter', () => {
       expect(describeRemainingAttempts(3)).toBe(
         'Te quedan 3 intentos antes de un bloqueo de 15 min.'
       );
+    });
+  });
+
+  describe('web cross-tab persistence (SEC-06)', () => {
+    function installFakeWebStorage(name: 'localStorage' | 'sessionStorage') {
+      const store = new Map<string, string>();
+      const original = Object.getOwnPropertyDescriptor(globalThis, name);
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value: {
+          getItem: (key: string) => store.get(key) ?? null,
+          setItem: (key: string, value: string) => {
+            store.set(key, value);
+          },
+          removeItem: (key: string) => {
+            store.delete(key);
+          },
+          clear: () => store.clear(),
+        },
+      });
+      return {
+        store,
+        restore: () => {
+          if (original) {
+            Object.defineProperty(globalThis, name, original);
+          } else {
+            delete (globalThis as Record<string, unknown>)[name];
+          }
+        },
+      };
+    }
+
+    function loadWebBackend(): RawStorageBackend {
+      let backend: RawStorageBackend | null = null;
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        backend = (require('../../storage/storageBackend.ts') as { storageBackend: RawStorageBackend })
+          .storageBackend;
+      });
+      if (!backend) {
+        throw new Error('web backend did not load');
+      }
+      return backend;
+    }
+
+    let local: ReturnType<typeof installFakeWebStorage>;
+    let session: ReturnType<typeof installFakeWebStorage> | null;
+
+    beforeEach(() => {
+      local = installFakeWebStorage('localStorage');
+      session = installFakeWebStorage('sessionStorage');
+      __setStorageBackendForTests(loadWebBackend());
+    });
+
+    afterEach(() => {
+      __setStorageBackendForTests(null);
+      persistentStorage.clear();
+      local.restore();
+      session?.restore();
+    });
+
+    it('keeps the 5-attempt lockout across new browser tabs when sessionStorage is empty', () => {
+      failTimes(5, NOW);
+      expect(local.store.has(DEVICE_SECRET_TOKEN_KEY)).toBe(false);
+      expect(local.store.has('bflow.auth.rate_limit.v1')).toBe(true);
+
+      // Pestaña nueva: sessionStorage vacío y nueva instancia del backend Web.
+      session?.store.clear();
+      __setStorageBackendForTests(loadWebBackend());
+      __resetMemoryCacheForTests();
+
+      const statusInNewTab = getAuthAttemptStatus('login_password', NOW + 60_000);
+      expect(statusInNewTab.isLocked).toBe(true);
+      expect(statusInNewTab.retryAfterMs).toBe(PASSWORD_LOCKOUT_MS - 60_000);
+    });
+
+    it('reflects lockout in an already-open second tab without reload and survives rotateDeviceSecretToken', () => {
+      failTimes(4, NOW);
+      // Otra pestaña ya abierta lee el conteo actualizado desde localStorage.
+      expect(getAuthAttemptStatus('login_password', NOW).remainingAttempts).toBe(1);
+
+      recordFailedAuthAttempt('login_password', NOW);
+      persistentStorage.setItem('sensitive_session', { uid: 'u1' });
+      rotateDeviceSecretToken();
+
+      // El secreto rotado borró la sesión en memoria, pero el bloqueo en Web sigue intacto entre pestañas.
+      session?.store.clear();
+      __setStorageBackendForTests(loadWebBackend());
+      __resetMemoryCacheForTests();
+
+      expect(getAuthAttemptStatus('login_password', NOW + 1_000).isLocked).toBe(true);
+      expect(persistentStorage.getItem('sensitive_session')).toBeNull();
+    });
+
+    it('migrates legacy encrypted rate-limit payload in the same tab and ignores malformed JSON', () => {
+      persistentStorage.setItem('bflow.auth.rate_limit.v1', {
+        attempts: { login_password: { failedAttempts: 5, lockedUntilMs: NOW + PASSWORD_LOCKOUT_MS } },
+        cooldownUntilMs: {},
+      });
+      expect((local.store.get('bflow.auth.rate_limit.v1') ?? '').startsWith('enc:v2:')).toBe(true);
+
+      expect(getAuthAttemptStatus('login_password', NOW + 1_000).isLocked).toBe(true);
+      // Tras leerlo, quedó migrado a JSON plano cross-tab.
+      expect((local.store.get('bflow.auth.rate_limit.v1') ?? '').startsWith('{')).toBe(true);
+
+      local.store.set('bflow.auth.rate_limit.v1', '[1, 2, 3]');
+      expect(getAuthAttemptStatus('login_password', NOW).remainingAttempts).toBe(
+        MAX_FAILED_PASSWORD_ATTEMPTS
+      );
+    });
+
+    it('falls back to in-memory cross-tab map when localStorage throws', () => {
+      local.restore();
+      const throwingOriginal = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: () => {
+            throw new Error('SecurityError');
+          },
+          setItem: () => {
+            throw new Error('SecurityError');
+          },
+          removeItem: () => {
+            throw new Error('SecurityError');
+          },
+          clear: () => {},
+        },
+      });
+      try {
+        __setStorageBackendForTests(loadWebBackend());
+        failTimes(5, NOW);
+        expect(getAuthAttemptStatus('login_password', NOW + 1_000).isLocked).toBe(true);
+      } finally {
+        if (throwingOriginal) {
+          Object.defineProperty(globalThis, 'localStorage', throwingOriginal);
+        } else {
+          delete (globalThis as Record<string, unknown>).localStorage;
+        }
+      }
     });
   });
 });

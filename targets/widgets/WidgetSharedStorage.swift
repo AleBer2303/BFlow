@@ -70,14 +70,26 @@ public enum WidgetSharedStorage {
 
     // MARK: Archivos
 
-    private static func fileURL(in container: URL, key: String) -> URL {
-        container.appendingPathComponent("\(key).json")
+    public static func isValidStorageKey(_ key: String) -> Bool {
+        guard !key.isEmpty, key.count <= 128, key != ".", key != ".." else {
+            return false
+        }
+        return key.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+    }
+
+    private static func fileURL(in container: URL, key: String) -> URL? {
+        guard isValidStorageKey(key) else {
+            return nil
+        }
+        return container.appendingPathComponent("\(key).json")
     }
 
     /// Todas las copias en archivo de `key` en los grupos accesibles.
     private static func storedPayloads(forKey key: String) -> [Data] {
-        accessibleContainers().compactMap { container in
-            guard let data = try? Data(contentsOf: fileURL(in: container, key: key)), !data.isEmpty else {
+        guard isValidStorageKey(key) else { return [] }
+        return accessibleContainers().compactMap { container in
+            guard let url = fileURL(in: container, key: key),
+                  let data = try? Data(contentsOf: url), !data.isEmpty else {
                 return nil
             }
             return data
@@ -87,8 +99,11 @@ public enum WidgetSharedStorage {
     /// Escritura atómica, protegida hasta el primer desbloqueo y excluida del backup
     /// (igual que `setSecureFile` en la app).
     private static func writeSecureFile(_ data: Data, forKey key: String) {
+        guard isValidStorageKey(key) else { return }
         for container in accessibleContainers() {
-            var url = fileURL(in: container, key: key)
+            guard var url = fileURL(in: container, key: key) else {
+                continue
+            }
             do {
                 try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 var values = URLResourceValues()
@@ -101,8 +116,12 @@ public enum WidgetSharedStorage {
     }
 
     private static func removeFile(forKey key: String) {
+        guard isValidStorageKey(key) else { return }
         for container in accessibleContainers() {
-            try? FileManager.default.removeItem(at: fileURL(in: container, key: key))
+            guard let url = fileURL(in: container, key: key) else {
+                continue
+            }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

@@ -1,0 +1,167 @@
+name: Reusable Build Unsigned iOS .ipa
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Tag o commit que se compila (vacío = rama actual)
+        type: string
+        required: false
+        default: ''
+      skip_quality_gate:
+        description: Omite la puerta de calidad cuando quien llama ya la pasó
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    name: Pre-build Quality Gate (Linux)
+    if: ${{ !inputs.skip_quality_gate && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript strict typecheck
+        run: npm run typecheck
+
+      - name: Lint check
+        run: npm run lint
+
+      - name: Cache Jest transform cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .jest-cache
+          key: ${{ runner.os }}-jest-${{ hashFiles('package-lock.json', 'babel.config.js', 'jest.config.js', 'tsconfig.json') }}
+          restore-keys: |
+            ${{ runner.os }}-jest-
+
+      - name: Run Jest test suite with domain coverage threshold
+        run: npm test -- --coverage --ci
+
+  build-unsigned-ipa:
+    name: Compile Unsigned iOS .ipa on macOS
+    needs: quality-gate
+    if: ${{ !cancelled() && (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') }}
+    runs-on: macos-26
+    # Configuración pública del cliente de Firebase (ADR 0027). El código no trae un proyecto
+    # por defecto: salen de las variables del repositorio y Metro las incrusta en el bundle.
+    env:
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+      EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+      EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID }}
+      USE_CCACHE: '1'
+      CCACHE_DIR: ~/Library/Caches/ccache
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Verify Firebase build configuration
+        run: node scripts/check-build-env.mjs
+
+      - name: Select Xcode 26+ (Swift 6.2+ required by Expo SDK 58)
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            echo "Switching to $XCODE_APP"
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Generate native iOS project (Expo Prebuild)
+        env:
+          EXPO_NO_GIT_STATUS: 1
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Cache CocoaPods
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Cache ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/Library/Caches/ccache
+          key: ${{ runner.os }}-ccache-${{ hashFiles('ios/Podfile', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
+      - name: Setup ccache
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+          fi
+          echo "USE_CCACHE=1" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
+          ccache --max-size=2G || true
+          ccache --zero-stats || true
+
+      - name: Install CocoaPods
+        run: npx pod-install --non-interactive
+
+      - name: Build unsigned Release .app for iOS device
+        run: |
+          xcodebuild build \
+            -workspace ios/BFlow.xcworkspace \
+            -scheme BFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO
+
+      - name: Package Payload/ into BFlow-unsigned.ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/BFlow.app build/Payload/
+          cd build
+          zip -qry BFlow-unsigned.ipa Payload
+          ls -lh BFlow-unsigned.ipa
+
+      - name: Upload BFlow-unsigned.ipa Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: BFlow-unsigned-ipa
+          path: build/BFlow-unsigned.ipa
+          retention-days: 30

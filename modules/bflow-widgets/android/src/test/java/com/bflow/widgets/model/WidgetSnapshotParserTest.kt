@@ -202,4 +202,17 @@ class WidgetSnapshotParserTest {
     assertNull(WidgetSnapshotParser.parse("[]"))
     assertNull(WidgetSnapshotParser.parse("x".repeat(WidgetSnapshotParser.MAX_PAYLOAD_LENGTH + 1)))
   }
+
+  @Test
+  fun parsesAmountsHiddenWithBackwardCompatibleDefault() {
+    val defaultSnapshot = parse(validSnapshot())
+    assertNotNull(defaultSnapshot)
+    assertEquals(false, defaultSnapshot!!.amountsHidden)
+
+    val hiddenSnapshot = parse(validSnapshot().put("amountsHidden", true))
+    assertNotNull(hiddenSnapshot)
+    assertEquals(true, hiddenSnapshot!!.amountsHidden)
+
+    assertNull(parse(validSnapshot().put("amountsHidden", "true")))
+  }
 }

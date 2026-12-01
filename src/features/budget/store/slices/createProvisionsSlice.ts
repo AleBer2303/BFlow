@@ -6,6 +6,9 @@
 
 import {
   addMonthsToMonthKey,
+  isValidSingleMoneyAmount,
+  MAX_MONTH_KEY_YEAR,
+  MAX_PROJECTION_MONTHS,
   toSlugId,
   type ProvisionItemSpec,
 } from '../../../../domain';
@@ -28,14 +31,23 @@ export const createProvisionsSlice: SliceCreator<ProvisionsSlice> = (set, get) =
     const state = get();
     const trimmedName = input.name.trim();
     const safeAmount = Math.max(0, Math.round(input.amount));
-    const safePeriodMonths = Math.max(1, Math.round(input.periodMonths));
-    if (!trimmedName || safeAmount <= 0) return;
+    const safePeriodMonths = Math.min(
+      MAX_PROJECTION_MONTHS,
+      Math.max(1, Math.round(input.periodMonths))
+    );
+    if (!trimmedName || !isValidSingleMoneyAmount(safeAmount)) return;
 
     const monthlyContribution = Math.ceil(safeAmount / safePeriodMonths);
-    const targetMonthKey =
-      input.kind === 'target_goal'
-        ? addMonthsToMonthKey(state.activeMonthKey, safePeriodMonths)
-        : undefined;
+    let targetMonthKey: string | undefined;
+    if (input.kind === 'target_goal') {
+      const [yStr, mStr] = state.activeMonthKey.split('-');
+      const projectedYear = Math.floor(
+        (Number(yStr) * 12 + (Number(mStr) - 1) + safePeriodMonths) / 12
+      );
+      if (projectedYear <= MAX_MONTH_KEY_YEAR) {
+        targetMonthKey = addMonthsToMonthKey(state.activeMonthKey, safePeriodMonths);
+      }
+    }
     const itemId =
       input.id ??
       `prov_${toSlugId(trimmedName)}_${Date.now().toString(36)}`;
@@ -69,6 +81,7 @@ export const createProvisionsSlice: SliceCreator<ProvisionsSlice> = (set, get) =
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_provision_plan',
           payload: { plan: nextPlan },
@@ -98,6 +111,7 @@ export const createProvisionsSlice: SliceCreator<ProvisionsSlice> = (set, get) =
       const uid = authUser.uid;
       await executeOptimisticCloudWrite({
         uid,
+        getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_provision_plan',
           payload: { plan: nextPlan },

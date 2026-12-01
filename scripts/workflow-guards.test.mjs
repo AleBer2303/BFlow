@@ -15,9 +15,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
+
+const require = createRequire(import.meta.url);
 
 const rootDir = process.cwd();
 const workflowsDir = path.resolve(rootDir, '.github/workflows');
@@ -90,7 +94,7 @@ test('El workflow de E2E no publica ni adjunta el APK de vitrina', () => {
 test('release.yml reutiliza los workflows de build existentes', () => {
   const release = withoutComments(readWorkflow('release.yml'));
 
-  for (const build of ['build-ios.yml', 'build-android.yml']) {
+  for (const build of ['_reusable-build-ios.yml', '_reusable-build-android.yml']) {
     assert.ok(
       release.includes(`uses: ./.github/workflows/${build}`),
       `release.yml debe llamar a ${build}`
@@ -99,6 +103,14 @@ test('release.yml reutiliza los workflows de build existentes', () => {
       withoutComments(readWorkflow(build)),
       /\n {2}workflow_call:/,
       `${build} debe declarar workflow_call`
+    );
+  }
+
+  for (const wrapper of ['build-ios.yml', 'build-android.yml']) {
+    const reusable = `_reusable-${wrapper}`;
+    assert.ok(
+      withoutComments(readWorkflow(wrapper)).includes(`uses: ./.github/workflows/${reusable}`),
+      `${wrapper} debe reutilizar ${reusable}`
     );
   }
 
@@ -186,6 +198,7 @@ test('Cada flujo de Maestro declara la app y arranca desde el estado limpio', ()
 // ---------------------------------------------------------------------------
 
 const BUILD_WORKFLOWS = ['build-android.yml', 'build-ios.yml'];
+const REUSABLE_BUILD_WORKFLOWS = ['_reusable-build-android.yml', '_reusable-build-ios.yml'];
 const FIREBASE_BUILD_ENV = [
   'EXPO_PUBLIC_FIREBASE_API_KEY',
   'EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN',
@@ -196,7 +209,7 @@ const FIREBASE_BUILD_ENV = [
 ];
 
 test('Los builds reciben la configuración de Firebase de las variables del repositorio', () => {
-  for (const name of BUILD_WORKFLOWS) {
+  for (const name of REUSABLE_BUILD_WORKFLOWS) {
     const workflow = withoutComments(readWorkflow(name));
     for (const variable of FIREBASE_BUILD_ENV) {
       assert.ok(
@@ -252,15 +265,13 @@ test('ci.yml, build-ios.yml y build-android.yml cancelan ejecuciones obsoletas y
       true,
       `${name} debe configurar concurrency con cancel-in-progress: true`
     );
-
-    const raw = withoutComments(readWorkflow(name));
-    assert.ok(raw.includes('actions/cache@v4'), `${name} debe usar actions/cache@v4`);
-    assert.ok(raw.includes('.jest-cache'), `${name} debe cachear .jest-cache`);
   }
 
-  const releaseRaw = withoutComments(readWorkflow('release.yml'));
-  assert.ok(releaseRaw.includes('actions/cache@v4'), 'release.yml debe usar actions/cache@v4');
-  assert.ok(releaseRaw.includes('.jest-cache'), 'release.yml debe cachear .jest-cache');
+  for (const name of ['ci.yml', ...REUSABLE_BUILD_WORKFLOWS, 'release.yml']) {
+    const raw = withoutComments(readWorkflow(name));
+    assert.match(raw, /actions\/cache@[0-9a-f]{40}/, `${name} debe usar actions/cache fijado a SHA`);
+    assert.ok(raw.includes('.jest-cache'), `${name} debe cachear .jest-cache`);
+  }
 });
 
 test('Los builds omiten quality-gate en push a main y excluyen cambios de documentación', () => {
@@ -270,44 +281,218 @@ test('Los builds omiten quality-gate en push a main y excluyen cambios de docume
     assert.ok(pathsIgnore.includes('docs/**'), `${name} debe ignorar docs/** en push`);
     assert.ok(pathsIgnore.includes('*.md'), `${name} debe ignorar *.md en push`);
 
+    const skipGateExpr = parsed.jobs?.build?.with?.skip_quality_gate ?? '';
+    assert.match(
+      skipGateExpr,
+      /github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'/,
+      `${name} debe omitir quality-gate en push a main (ya corre en ci.yml)`
+    );
+  }
+
+  for (const name of REUSABLE_BUILD_WORKFLOWS) {
+    const parsed = yaml.load(readWorkflow(name));
     const gateIf = parsed.jobs?.['quality-gate']?.if ?? '';
     assert.match(
       gateIf,
       /github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'/,
-      `${name} debe omitir quality-gate en push a main (ya corre en ci.yml)`
+      `${name} debe omitir quality-gate en push a main`
     );
   }
 });
 
 test('build-ios.yml corrige la caché de CocoaPods, activa ccache y desactiva el index store', () => {
-  const raw = withoutComments(readWorkflow('build-ios.yml'));
+  const raw = withoutComments(readWorkflow('_reusable-build-ios.yml'));
 
   assert.doesNotMatch(
     raw,
     /hashFiles\([^)]*ios\/Podfile\.lock/,
-    'build-ios.yml no debe depender de ios/Podfile.lock (no existe tras expo prebuild --no-install)'
+    '_reusable-build-ios.yml no debe depender de ios/Podfile.lock (no existe tras expo prebuild --no-install)'
   );
   assert.ok(
     raw.includes("key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile', 'package-lock.json') }}"),
-    'build-ios.yml debe cachear CocoaPods con hashFiles de ios/Podfile y package-lock.json'
+    '_reusable-build-ios.yml debe cachear CocoaPods con hashFiles de ios/Podfile y package-lock.json'
   );
-  assert.ok(raw.includes('~/Library/Caches/ccache'), 'build-ios.yml debe cachear ~/Library/Caches/ccache');
-  assert.ok(raw.includes('USE_CCACHE'), 'build-ios.yml debe definir USE_CCACHE');
-  assert.ok(raw.includes('CCACHE_DIR'), 'build-ios.yml debe definir CCACHE_DIR');
+  assert.ok(raw.includes('~/Library/Caches/ccache'), '_reusable-build-ios.yml debe cachear ~/Library/Caches/ccache');
+  assert.ok(raw.includes('USE_CCACHE'), '_reusable-build-ios.yml debe definir USE_CCACHE');
+  assert.ok(raw.includes('CCACHE_DIR'), '_reusable-build-ios.yml debe definir CCACHE_DIR');
   assert.ok(
     raw.includes('COMPILER_INDEX_STORE_ENABLE=NO'),
-    'build-ios.yml debe pasar COMPILER_INDEX_STORE_ENABLE=NO a xcodebuild'
+    '_reusable-build-ios.yml debe pasar COMPILER_INDEX_STORE_ENABLE=NO a xcodebuild'
   );
 });
 
 test('build-android.yml unifica assembleRelease y bundleRelease para ABIs ARM con caché y paralelismo', () => {
-  const raw = withoutComments(readWorkflow('build-android.yml'));
+  const raw = withoutComments(readWorkflow('_reusable-build-android.yml'));
 
   assert.match(
     raw,
     /\.\/gradlew assembleRelease bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a/,
-    'build-android.yml debe ejecutar assembleRelease y bundleRelease en una sola invocación para arm64-v8a,armeabi-v7a'
+    '_reusable-build-android.yml debe ejecutar assembleRelease y bundleRelease en una sola invocación para arm64-v8a,armeabi-v7a'
   );
-  assert.ok(raw.includes('org.gradle.caching=true'), 'build-android.yml debe activar org.gradle.caching=true');
-  assert.ok(raw.includes('org.gradle.parallel=true'), 'build-android.yml debe activar org.gradle.parallel=true');
+  assert.ok(raw.includes('org.gradle.caching=true'), '_reusable-build-android.yml debe activar org.gradle.caching=true');
+  assert.ok(raw.includes('org.gradle.parallel=true'), '_reusable-build-android.yml debe activar org.gradle.parallel=true');
+});
+
+// ---------------------------------------------------------------------------
+// Endurecimiento Supply Chain y Firma Android (Fase 3 / SEC-01 y SEC-08)
+// ---------------------------------------------------------------------------
+
+test('(a) Todas las GitHub Actions externas están fijadas a un SHA completo de 40 caracteres con comentario de versión', () => {
+  const workflows = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(workflows.length >= 5);
+
+  for (const name of workflows) {
+    const raw = readWorkflow(name);
+    const parsed = yaml.load(raw);
+    const lines = raw.split(/\r?\n/);
+
+    for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+      if (typeof job.uses === 'string' && !job.uses.startsWith('./')) {
+        assert.match(
+          job.uses,
+          /^[^@]+@[0-9a-f]{40}$/,
+          `${name} (${jobName}): job.uses "${job.uses}" debe estar fijado a SHA-40`
+        );
+      }
+      for (const step of job.steps ?? []) {
+        if (typeof step.uses === 'string' && !step.uses.startsWith('./')) {
+          assert.match(
+            step.uses,
+            /^[^@]+@[0-9a-f]{40}$/,
+            `${name} (${jobName}): "${step.uses}" debe usar un SHA completo de 40 caracteres (sin tags mutables)`
+          );
+          const matchingLine = lines.find((line) => line.includes(`uses: ${step.uses}`));
+          assert.ok(
+            matchingLine && /#\s*v\d+\.\d+\.\d+/.test(matchingLine),
+            `${name} (${jobName}): "${step.uses}" debe incluir comentario # vX.Y.Z`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('(b) Todos los workflows declaran permissions: contents: read top-level y privilegio mínimo por job', () => {
+  const workflows = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  for (const name of workflows) {
+    const parsed = yaml.load(readWorkflow(name));
+    assert.deepEqual(
+      parsed.permissions,
+      { contents: 'read' },
+      `${name} debe declarar permissions: { contents: 'read' } a nivel top-level`
+    );
+  }
+
+  for (const readOnlyWf of ['ci.yml', 'e2e.yml', '_reusable-build-ios.yml', '_reusable-build-android.yml']) {
+    const parsed = yaml.load(readWorkflow(readOnlyWf));
+    for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+      assert.notEqual(
+        job.permissions?.contents,
+        'write',
+        `${readOnlyWf} (${jobName}) no debe solicitar contents: write`
+      );
+    }
+  }
+
+  for (const wrapper of BUILD_WORKFLOWS) {
+    const parsed = yaml.load(readWorkflow(wrapper));
+    assert.deepEqual(parsed.jobs?.build?.permissions, { contents: 'read' });
+    assert.deepEqual(parsed.jobs?.['publish-release']?.permissions, { contents: 'write' });
+  }
+
+  const release = yaml.load(readWorkflow('release.yml'));
+  assert.deepEqual(release.jobs?.['build-ios']?.permissions, { contents: 'read' });
+  assert.deepEqual(release.jobs?.['build-android']?.permissions, { contents: 'read' });
+  assert.deepEqual(release.jobs?.prepare?.permissions, { contents: 'write' });
+  assert.deepEqual(release.jobs?.publish?.permissions, { contents: 'write' });
+});
+
+test('(c) Todos los actions/checkout usan persist-credentials: false salvo release.yml job prepare', () => {
+  const workflows = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  for (const name of workflows) {
+    const parsed = yaml.load(readWorkflow(name));
+    for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')) {
+          if (name === 'release.yml' && jobName === 'prepare') {
+            continue;
+          }
+          assert.equal(
+            step.with?.['persist-credentials'],
+            false,
+            `${name} (${jobName}): actions/checkout debe declarar persist-credentials: false`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('(d) Cero interpolaciones de expresiones GitHub ${{ ... }} dentro de run:', () => {
+  const workflows = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  for (const name of workflows) {
+    const parsed = yaml.load(readWorkflow(name));
+    for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === 'string') {
+          assert.doesNotMatch(
+            step.run,
+            /\$\{\{/,
+            `${name} (${jobName}): no interpolar \${{ ... }} dentro de run:; usar env:`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('(e) Firma de producción Android (SEC-01): ausencia de signingConfigs.debug en releases publicados', () => {
+  const appJson = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'app.json'), 'utf8'));
+  assert.ok(
+    appJson.expo.plugins.includes('./plugins/withAndroidReleaseSigning'),
+    'app.json debe registrar ./plugins/withAndroidReleaseSigning'
+  );
+
+  const { configureAndroidReleaseSigning, findNamedBlock } = require('../plugins/withAndroidReleaseSigning.js');
+  const templateGradle = execFileSync(
+    'tar',
+    ['-xzOf', path.resolve(rootDir, 'node_modules/expo/template.tgz'), 'package/android/app/build.gradle'],
+    { encoding: 'utf8' }
+  );
+  const hardenedGradle = configureAndroidReleaseSigning(templateGradle);
+  const buildTypes = findNamedBlock(hardenedGradle, 'buildTypes');
+  const buildTypesInner = hardenedGradle.slice(buildTypes.openBraceIndex, buildTypes.closeBraceIndex + 1);
+  const releaseBlock = findNamedBlock(buildTypesInner, 'release');
+  const releaseText = buildTypesInner.slice(releaseBlock.openBraceIndex, releaseBlock.closeBraceIndex + 1);
+
+  assert.ok(releaseText.includes('signingConfig signingConfigs.release'));
+  assert.doesNotMatch(releaseText, /signingConfigs\.debug/);
+
+  const workflows = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  for (const name of workflows) {
+    if (name === E2E_WORKFLOW) continue;
+    assert.doesNotMatch(
+      withoutComments(readWorkflow(name)),
+      /BFLOW_ALLOW_DEBUG_RELEASE_SIGNING/,
+      `${name} no debe activar BFLOW_ALLOW_DEBUG_RELEASE_SIGNING`
+    );
+  }
+
+  const reusableAndroid = yaml.load(readWorkflow('_reusable-build-android.yml'));
+  assert.equal(reusableAndroid.jobs?.['build-android']?.environment, 'production-release');
+  const androidRaw = withoutComments(readWorkflow('_reusable-build-android.yml'));
+  assert.ok(androidRaw.includes('ANDROID_KEYSTORE_BASE64'));
+  assert.ok(androidRaw.includes('keytool -printcert -jarfile build/BFlow-test.apk'));
+  assert.match(androidRaw, /if:\s*always\(\)/);
+});
+
+test('(f) Maestro en e2e.yml se descarga fijado por versión y hash SHA-256 sin curl | bash', () => {
+  const e2eRaw = withoutComments(readWorkflow(E2E_WORKFLOW));
+  const e2eParsed = yaml.load(e2eRaw);
+
+  assert.doesNotMatch(e2eRaw, /curl[^|\n]*\|[^|\n]*(?:ba)?sh/);
+  assert.doesNotMatch(e2eRaw, /get\.maestro\.mobile\.dev/);
+  assert.match(String(e2eParsed.env?.MAESTRO_VERSION ?? ''), /^\d+\.\d+\.\d+$/);
+  assert.match(String(e2eParsed.env?.MAESTRO_SHA256 ?? ''), /^[0-9a-f]{64}$/);
+  assert.ok(e2eRaw.includes('sha256sum --check'));
 });

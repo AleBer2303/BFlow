@@ -74,6 +74,7 @@ data class WidgetSnapshot(
   val totalSavings: Long,
   val pendingItems: List<WidgetPendingItem>,
   val trend: List<WidgetTrendPoint>,
+  val amountsHidden: Boolean = false,
 )
 
 object WidgetSnapshotParser {
@@ -169,6 +170,7 @@ object WidgetSnapshotParser {
       totalSavings = root.requireLong("totalSavings"),
       pendingItems = pendingItems,
       trend = trend,
+      amountsHidden = root.optionalBoolean("amountsHidden", defaultValue = false),
     )
   }
 }
@@ -223,6 +225,12 @@ private fun JSONObject.requireMonthKey(key: String): String {
   val value = requireString(key, minLength = 7, maxLength = 7)
   if (!WidgetSnapshotParser.isValidMonthKey(value)) throw InvalidSnapshotException(key)
   return value
+}
+
+/** Booleano opcional (por defecto `false` si falta o es `null`, rechaza tipos distintos de Boolean). */
+private fun JSONObject.optionalBoolean(key: String, defaultValue: Boolean): Boolean {
+  if (!has(key) || isNull(key)) return defaultValue
+  return get(key) as? Boolean ?: throw InvalidSnapshotException(key)
 }
 
 /** Mes anulable: la clave debe existir (puede valer `null`), igual que `.nullable()` en Zod. */

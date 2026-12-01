@@ -45,6 +45,10 @@ internal class WidgetStore private constructor(context: Context) {
 
   fun readSnapshot(): WidgetSnapshot? = WidgetSnapshotParser.parse(synchronized(lock) { read(snapshotFile) })
 
+  fun clearSnapshot() {
+    synchronized(lock) { snapshotFile.delete() }
+  }
+
   /** Guarda un snapshot ya validado por el llamador (la app siempre gana en su telefono). */
   fun writeSnapshot(json: String) {
     synchronized(lock) { write(snapshotFile, json) }

@@ -44,7 +44,14 @@ Comprobación: pide un restablecimiento desde la app, abre el enlace e intenta g
 1. Ve a **Authentication → Settings → User actions**.
 2. Comprueba que **Email enumeration protection** esté activado.
 
-Firebase lo activa por defecto en proyectos creados desde el 15 de septiembre de 2023. Con la protección activa, un correo sin cuenta y una contraseña equivocada responden igual. La app ya trata los dos casos igual.
+Firebase lo activa por defecto en proyectos creados desde el 15 de septiembre de 2023. Con la protección activa, un correo sin cuenta y una contraseña equivocada responden igual.
+
+En el cliente (`SEC-06`), la app refuerza el mismo principio:
+
+- `sendPasswordResetLink` (`src/platform/auth/accountEmailActions.ts`) captura `auth/user-not-found` sin mostrar error e inicia igualmente la espera de 60 s (`password_reset_email`).
+- `requestEmailChange` aplica una espera de 60 s entre envíos (`email_change_email`).
+- `formatAuthError` (`src/platform/auth/authAdapter.ts`) devuelve siempre el mensaje genérico de respaldo ante códigos `auth/*` desconocidos sin exponer `err.message`.
+- En Web, `authRateLimiter` (`src/platform/auth/authRateLimiter.ts`) persiste contadores y marcas de tiempo no secretas mediante `sharedDeviceStorage` (`localStorage`) separados del token por pestaña de `sessionStorage`, de modo que abrir una pestaña nueva no reinicia el bloqueo de 5 intentos / 15 minutos.
 
 ## 3. App Check
 
@@ -103,3 +110,12 @@ El [ADR 0039](../decisions/0039-firestore-rules-require-verified-email.md) propo
 En **Google Cloud Console → APIs & Services → Credentials**, limita la clave de API de Firebase a las APIs que usa la app (Identity Toolkit, Token Service y Cloud Firestore) y a los identificadores de la app y los dominios web autorizados.
 
 Hazlo con cuidado: una restricción de más deja la app sin iniciar sesión. Comprueba el inicio de sesión en Web, iOS y Android después de cada cambio.
+
+## 6. Cabeceras HTTP de seguridad y despliegue Web (Firebase Hosting)
+
+`firebase.json` (`hosting`) aplica en producción (`SEC-07`):
+
+- **Cabeceras globales (`**`):** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()` y `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'` y orígenes estrictos para Google Fonts, Firebase Auth/Firestore, Google Sign-In y reCAPTCHA Enterprise).
+- **Caché:** `Cache-Control: no-cache` para `/index.html` y `public, max-age=31536000, immutable` para `/_expo/static/**`.
+- **Assets y SPA:** `ignore` conserva `dist/assets/node_modules/**` ignorando únicamente `node_modules/**` de raíz y `**/*.map`; `rewrites` usa `!/@(assets|_expo)/**` → `/index.html` para que rutas faltantes bajo `/assets/**` o `/_expo/**` devuelvan `404` en lugar de HTML `200 OK`.
+- **Guardia de despliegue (`npm run web:deploy`):** ejecuta `node scripts/check-build-env.mjs` antes de exportar (`web:export`) y usa `npx firebase-tools@15.37.0` con versión exacta. `check-build-env.mjs` falla con código `1` si `EXPO_PUBLIC_BFLOW_DEMO` vale `1` o `true`, si faltan variables obligatorias o si alguna `EXPO_PUBLIC_FIREBASE_*` conserva plantillas (`your_api_key`, `your-project-id`).

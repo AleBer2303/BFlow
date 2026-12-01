@@ -178,6 +178,22 @@ describe('widgetAdapter.native — iOS (App Group)', () => {
     const adapter = loadAdapter('ios', { ExtensionStorage: iosStorage() });
     expect(() => adapter.syncWidgetAuth({ ...AUTH, refreshToken: '' })).toThrow();
   });
+
+  it('SEC-05: borra WIDGET_STORAGE_KEY y recarga el widget cuando syncWidgetAuth cambia de uid en iOS', async () => {
+    const storage = iosStorage();
+    const adapter = loadAdapter('ios', { ExtensionStorage: storage });
+    await adapter.syncWidgetSnapshot(goldenSnapshot());
+    adapter.syncWidgetAuth(AUTH);
+    storage.remove.mockClear();
+    storage.reloadWidget.mockClear();
+
+    adapter.syncWidgetAuth({ ...AUTH, uid: 'uid_cloud_test_2' });
+
+    expect(storage.remove).toHaveBeenCalledWith(WIDGET_STORAGE_KEY, 'group.com.bflow.app');
+    expect(storage.reloadWidget).toHaveBeenCalled();
+    expect(adapter.getLatestWidgetSnapshotPreview()).toBeNull();
+    expect(adapter.getLatestWidgetAuthUidPreview()).toBe('uid_cloud_test_2');
+  });
 });
 
 describe('widgetAdapter.native — Android (módulo BFlowWidgets)', () => {
@@ -229,6 +245,22 @@ describe('widgetAdapter.native — Android (módulo BFlowWidgets)', () => {
     adapter.syncWidgetAuth(AUTH);
     expect(module.setAuth).toHaveBeenCalledTimes(2);
     expect(adapter.getLatestWidgetAuthUidPreview()).toBe(AUTH.uid);
+  });
+
+  it('SEC-05: limpia el snapshot anterior en Android cuando syncWidgetAuth cambia de uid', async () => {
+    const module = androidModule();
+    const adapter = loadAdapter('android', { BFlowWidgets: module });
+    await adapter.syncWidgetSnapshot(goldenSnapshot());
+    adapter.syncWidgetAuth(AUTH);
+    module.clear.mockClear();
+
+    adapter.syncWidgetAuth({ ...AUTH, uid: 'uid_cloud_test_2' });
+
+    expect(module.clear).toHaveBeenCalledTimes(1);
+    expect(module.setAuth).toHaveBeenLastCalledWith(
+      JSON.stringify({ ...AUTH, uid: 'uid_cloud_test_2' })
+    );
+    expect(adapter.getLatestWidgetSnapshotPreview()).toBeNull();
   });
 });
 

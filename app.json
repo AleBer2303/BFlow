@@ -25,6 +25,7 @@
     "android": {
       "package": "com.bflow.app",
       "versionCode": 1,
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0D0F12"
@@ -42,6 +43,8 @@
       "expo-router",
       "@bacons/apple-targets",
       "./plugins/withAndroidKeepRules",
+      "./plugins/withAndroidReleaseSigning",
+      "./plugins/withIosExcludeSqliteBackup",
       "expo-sqlite",
       "expo-secure-store",
       "expo-status-bar",

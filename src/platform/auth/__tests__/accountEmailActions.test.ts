@@ -19,6 +19,7 @@ import {
 import {
   loadPersistedSession,
   savePersistedSession,
+  signOutCurrentUser,
   type BFlowAuthUser,
 } from '../authAdapter';
 import {
@@ -120,6 +121,27 @@ describe('accountEmailActions: correos de cuenta con Firebase Authentication (AD
         'Escribe el correo electrónico de tu cuenta para enviarte el enlace.'
       );
       expect(sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('resolves identically and starts cooldown when Firebase responds auth/user-not-found (SEC-06)', async () => {
+      jest.useFakeTimers();
+      useAuth(null);
+      (sendPasswordResetEmail as jest.Mock).mockRejectedValueOnce(
+        Object.assign(new Error('Firebase: Error (auth/user-not-found).'), {
+          code: 'auth/user-not-found',
+        })
+      );
+
+      await expect(sendPasswordResetLink('noexiste@correo.com')).resolves.toBeUndefined();
+      expect(getCooldownRemainingMs('password_reset_email')).toBe(
+        AUTH_COOLDOWN_MS.password_reset_email
+      );
+
+      await expect(sendPasswordResetLink('otro@correo.com')).rejects.toThrow(
+        'Espera 1 min antes de volver a intentarlo.'
+      );
+      expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+      jest.useRealTimers();
     });
   });
 
@@ -413,5 +435,59 @@ describe('accountEmailActions: correos de cuenta con Firebase Authentication (AD
       expect(getAuthAttemptStatus('reauth_email_change').remainingAttempts).toBe(5);
       expect(hasPendingEmailChange()).toBe(true);
     });
+
+    it('enforces a 60 s cooldown between email change requests (SEC-06)', async () => {
+      jest.useFakeTimers();
+      useAuth(buildFirebaseUser());
+
+      await requestEmailChange('nuevo@correo.com', 'claveActual123');
+      expect(getCooldownRemainingMs('email_change_email')).toBe(
+        AUTH_COOLDOWN_MS.email_change_email
+      );
+
+      jest.advanceTimersByTime(15_000);
+      await expect(requestEmailChange('otro@correo.com', 'claveActual123')).rejects.toThrow(
+        'Espera 45 s antes de volver a intentarlo.'
+      );
+      expect(reauthenticateWithCredential).toHaveBeenCalledTimes(1);
+      expect(verifyBeforeUpdateEmail).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(45_000);
+      await requestEmailChange('otro@correo.com', 'claveActual123');
+      expect(verifyBeforeUpdateEmail).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not start email_change_email cooldown when reauth or verifyBeforeUpdateEmail fails', async () => {
+      useAuth(buildFirebaseUser());
+      (reauthenticateWithCredential as jest.Mock).mockRejectedValueOnce(
+        new Error('Firebase: Error (auth/network-request-failed).')
+      );
+
+      await expect(requestEmailChange('nuevo@correo.com', 'clave')).rejects.toThrow(
+        'auth/network-request-failed'
+      );
+      expect(getCooldownRemainingMs('email_change_email')).toBe(0);
+
+      (reauthenticateWithCredential as jest.Mock).mockResolvedValueOnce({});
+      (verifyBeforeUpdateEmail as jest.Mock).mockRejectedValueOnce(
+        new Error('Firebase: Error (auth/email-already-in-use).')
+      );
+      await expect(requestEmailChange('nuevo@correo.com', 'clave')).rejects.toThrow(
+        'auth/email-already-in-use'
+      );
+      expect(getCooldownRemainingMs('email_change_email')).toBe(0);
+    });
+  });
+
+  it('SEC-05: clears pendingEmailChange when signOutCurrentUser is called', async () => {
+    const user = buildFirebaseUser({ emailVerified: true });
+    useAuth(user);
+    savePersistedSession({ ...sessionUser, emailVerified: true, emailVerificationRequired: false });
+
+    await requestEmailChange('nuevo@correo.com', 'claveActual123');
+    expect(hasPendingEmailChange()).toBe(true);
+
+    await signOutCurrentUser();
+    expect(hasPendingEmailChange()).toBe(false);
   });
 });

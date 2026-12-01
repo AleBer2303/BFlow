@@ -9,7 +9,12 @@
  * - Comparison against linked budget entries.
  */
 
-import { addMonthsToMonthKey, assertValidMonthKey } from '../date/monthKey';
+import {
+  MAX_HORIZON_MONTHS,
+  MAX_MONTH_KEY_YEAR,
+  addMonthsToMonthKey,
+  assertValidMonthKey,
+} from '../date/monthKey';
 import { MonthEntry, ProvisionItemSpec, ProvisionPlan } from '../models/types';
 import { calculateMonthlyProvisionCeil, sumMoneyIntegers } from '../money/money';
 
@@ -135,10 +140,15 @@ export function calculateProvisionPlanSummary(
 
   const targetGoals: EvaluatedTargetGoal[] = goalSpecs.map((spec) => {
     const targetAmount = spec.targetAmount ?? spec.targetAmountCop ?? 0;
-    const fallbackMonths = Math.max(1, Math.round(spec.periodMonths ?? 1));
+    const fallbackMonths = Math.min(
+      MAX_HORIZON_MONTHS,
+      Math.max(1, Math.round(spec.periodMonths ?? 1))
+    );
+    const [curY, curM] = currentMonthKey.split('-').map(Number);
+    const projectedYear = Math.floor(((curY ?? 0) * 12 + ((curM ?? 1) - 1) + fallbackMonths) / 12);
     const targetMonthKey =
       spec.targetMonthKey ??
-      (fallbackMonths > 1
+      (fallbackMonths > 1 && projectedYear <= MAX_MONTH_KEY_YEAR
         ? addMonthsToMonthKey(currentMonthKey, fallbackMonths)
         : currentMonthKey);
     const monthsUntilTarget = spec.targetMonthKey
@@ -184,9 +194,12 @@ export function calculateProvisionPlanSummary(
   );
 
   const goalsTotal = sumMoneyIntegers(targetGoals.map((g) => g.targetAmountCop));
-  const totalWithTargetGoals = plan.totalWithTargetGoal ?? plan.totalWithTargetGoalCop ?? recurringMonthlyTotal + goalsTotal;
+  const totalWithTargetGoals =
+    plan.totalWithTargetGoal ??
+    plan.totalWithTargetGoalCop ??
+    sumMoneyIntegers([recurringMonthlyTotal, goalsTotal]);
 
-  const monthlyGapAgainstPlan = actualContribution - recurringMonthlyTotal;
+  const monthlyGapAgainstPlan = sumMoneyIntegers([actualContribution, -recurringMonthlyTotal]);
 
   return {
     monthKey: currentMonthKey,

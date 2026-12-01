@@ -19,7 +19,10 @@ import {
   encryptRawStringForStorage,
 } from '../../platform/storage/persistentStorageAdapter';
 import { getOptionalSqliteKvStore } from '../../platform/storage/sqliteKvStore';
-import { isEncryptedStoragePayload } from '../../platform/storage/storageCipher';
+import {
+  isEncryptedStoragePayload,
+  isLegacyEncryptedStoragePayload,
+} from '../../platform/storage/storageCipher';
 
 export interface FirebaseReactNativeAsyncStorage {
   getItem(key: string): Promise<string | null>;
@@ -30,8 +33,22 @@ export interface FirebaseReactNativeAsyncStorage {
 const SECURE_STORE_MAX_SAFE_BYTES = 1800;
 
 const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+const LEGACY_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
+
+const migratedLegacyKeys = new Set<string>();
+const keyOperationQueue = new Map<string, Promise<unknown>>();
+
+function enqueueSecureStoreOp<T>(safeKey: string, op: () => Promise<T>): Promise<T> {
+  const previous = keyOperationQueue.get(safeKey) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(op);
+  keyOperationQueue.set(safeKey, next);
+  return next;
+}
 
 function toSecureStoreKey(key: string): string {
   return key.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -65,89 +82,123 @@ function createLazySqliteOrMemoryFallback(): FirebaseReactNativeAsyncStorage {
   };
 }
 
+async function readSecureItemWithLegacyFallback(safeKey: string): Promise<string | null> {
+  try {
+    const current = await SecureStore.getItemAsync(safeKey, SECURE_STORE_OPTIONS);
+    if (current) {
+      return current;
+    }
+  } catch {
+    // Fall through to legacy fallback or SQLite
+  }
+
+  if (!migratedLegacyKeys.has(safeKey)) {
+    migratedLegacyKeys.add(safeKey);
+    try {
+      const legacy = await SecureStore.getItemAsync(safeKey, LEGACY_SECURE_STORE_OPTIONS);
+      if (legacy) {
+        try {
+          await SecureStore.setItemAsync(safeKey, legacy, SECURE_STORE_OPTIONS);
+        } catch {
+          // Ignore migration write error
+        }
+        return legacy;
+      }
+    } catch {
+      // Ignore legacy read error
+    }
+  }
+  return null;
+}
+
 export function createEncryptedNativeAuthStorage(
   fallbackKvStore: FirebaseReactNativeAsyncStorage = createLazySqliteOrMemoryFallback()
 ): FirebaseReactNativeAsyncStorage {
-  return {
-    async getItem(key: string): Promise<string | null> {
-      const safeKey = toSecureStoreKey(key);
-      let raw: string | null = null;
+  const removeUnlocked = async (key: string): Promise<void> => {
+    const safeKey = toSecureStoreKey(key);
+    try {
+      await SecureStore.deleteItemAsync(safeKey, SECURE_STORE_OPTIONS);
+    } catch {
+      // Ignore SecureStore delete error
+    }
+    try {
+      await fallbackKvStore.removeItem(key);
+    } catch {
+      // Ignore SQLite delete error
+    }
+  };
 
+  const writeEncryptedUnlocked = async (key: string, plainText: string): Promise<void> => {
+    const safeKey = toSecureStoreKey(key);
+    const encrypted = encryptRawStringForStorage(plainText, key);
+    if (encrypted.length <= SECURE_STORE_MAX_SAFE_BYTES) {
       try {
-        raw = await SecureStore.getItemAsync(safeKey, SECURE_STORE_OPTIONS);
-      } catch {
-        raw = null;
-      }
-
-      if (!raw) {
+        await SecureStore.setItemAsync(safeKey, encrypted, SECURE_STORE_OPTIONS);
         try {
-          raw = await fallbackKvStore.getItem(key);
+          await fallbackKvStore.removeItem(key);
         } catch {
-          raw = null;
+          // Ignore cleanup error
         }
+        return;
+      } catch {
+        // Fall through to SQLite kv-store if SecureStore fails
       }
+    }
+    await fallbackKvStore.setItem(key, encrypted);
+  };
 
-      if (!raw) {
-        return null;
-      }
+  return {
+    getItem(key: string): Promise<string | null> {
+      const safeKey = toSecureStoreKey(key);
+      return enqueueSecureStoreOp(safeKey, async () => {
+        let raw: string | null = await readSecureItemWithLegacyFallback(safeKey);
 
-      if (isEncryptedStoragePayload(raw)) {
-        const decrypted = decryptRawStringFromStorage(raw);
-        if (decrypted === null) {
-          await this.removeItem(key);
+        if (!raw) {
+          try {
+            raw = await fallbackKvStore.getItem(key);
+          } catch {
+            raw = null;
+          }
+        }
+
+        if (!raw) {
           return null;
         }
-        return decrypted;
-      }
 
-      // Legacy plaintext Firebase Auth token -> encrypt and migrate to SecureStore
-      try {
-        const encrypted = encryptRawStringForStorage(raw);
-        if (encrypted.length <= SECURE_STORE_MAX_SAFE_BYTES) {
-          await SecureStore.setItemAsync(safeKey, encrypted, SECURE_STORE_OPTIONS);
-          await fallbackKvStore.removeItem(key);
-        } else {
-          await fallbackKvStore.setItem(key, encrypted);
-        }
-      } catch {
-        // Ignore migration error
-      }
-      return raw;
-    },
-
-    async setItem(key: string, value: string): Promise<void> {
-      const safeKey = toSecureStoreKey(key);
-      const encrypted = encryptRawStringForStorage(value);
-
-      if (encrypted.length <= SECURE_STORE_MAX_SAFE_BYTES) {
-        try {
-          await SecureStore.setItemAsync(safeKey, encrypted, SECURE_STORE_OPTIONS);
-          try {
-            await fallbackKvStore.removeItem(key);
-          } catch {
-            // Ignore cleanup error
+        if (isEncryptedStoragePayload(raw)) {
+          const decrypted = decryptRawStringFromStorage(raw, key);
+          if (decrypted === null) {
+            await removeUnlocked(key);
+            return null;
           }
-          return;
-        } catch {
-          // Fall through to SQLite kv-store if SecureStore fails
+          if (isLegacyEncryptedStoragePayload(raw)) {
+            try {
+              await writeEncryptedUnlocked(key, decrypted);
+            } catch {
+              // Ignore v1 -> v2 migration write error
+            }
+          }
+          return decrypted;
         }
-      }
 
-      await fallbackKvStore.setItem(key, encrypted);
+        // Legacy plaintext Firebase Auth token -> encrypt (v2) and migrate to SecureStore
+        try {
+          await writeEncryptedUnlocked(key, raw);
+        } catch {
+          // Ignore migration error
+        }
+        return raw;
+      });
     },
 
-    async removeItem(key: string): Promise<void> {
+    setItem(key: string, value: string): Promise<void> {
       const safeKey = toSecureStoreKey(key);
-      try {
-        await SecureStore.deleteItemAsync(safeKey, SECURE_STORE_OPTIONS);
-      } catch {
-        // Ignore SecureStore delete error
-      }
-      try {
-        await fallbackKvStore.removeItem(key);
-      } catch {
-        // Ignore SQLite delete error
-      }
+      return enqueueSecureStoreOp(safeKey, () => writeEncryptedUnlocked(key, value));
+    },
+
+    removeItem(key: string): Promise<void> {
+      const safeKey = toSecureStoreKey(key);
+      return enqueueSecureStoreOp(safeKey, () => removeUnlocked(key));
     },
   };
 }

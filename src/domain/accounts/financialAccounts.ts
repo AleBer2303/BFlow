@@ -185,13 +185,13 @@ export function calculateFinancialAccountMonthSummary(
     (effect === 'spent' ? spent : paid).push(amount);
   }
 
-  const openingBalance = isActiveInMonth ? openingAmount + sumMoneyIntegers(priorDeltas) : 0;
+  const openingBalance = isActiveInMonth ? sumMoneyIntegers([openingAmount, ...priorDeltas]) : 0;
   const spentThisMonth = sumMoneyIntegers(spent);
   const paidThisMonth = sumMoneyIntegers(paid);
   const closingBalance =
     account.type === 'debit'
-      ? openingBalance - spentThisMonth + paidThisMonth
-      : openingBalance + spentThisMonth - paidThisMonth;
+      ? sumMoneyIntegers([openingBalance, -spentThisMonth, paidThisMonth])
+      : sumMoneyIntegers([openingBalance, spentThisMonth, -paidThisMonth]);
 
   const summary: FinancialAccountMonthSummary = {
     accountId: account.id,
@@ -214,9 +214,10 @@ export function calculateFinancialAccountMonthSummary(
   }
 
   if (account.creditLimit !== undefined && account.creditLimit > 0) {
-    summary.creditLimit = account.creditLimit;
-    summary.availableCredit = Math.max(0, account.creditLimit - closingBalance);
-    summary.utilizationRatio = Math.min(1, Math.max(0, closingBalance) / account.creditLimit);
+    const safeLimit = assertSafeMoneyInteger(account.creditLimit, 'account creditLimit');
+    summary.creditLimit = safeLimit;
+    summary.availableCredit = Math.max(0, sumMoneyIntegers([safeLimit, -closingBalance]));
+    summary.utilizationRatio = Math.min(1, Math.max(0, closingBalance) / safeLimit);
   }
   if (account.monthlyInterestRate !== undefined && account.monthlyInterestRate > 0) {
     summary.monthlyInterestRate = account.monthlyInterestRate;

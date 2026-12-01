@@ -45,17 +45,22 @@ class BFlowWidgetsModule : Module() {
       val store = WidgetStore.get(widgetContext)
       if (json == null) {
         store.clearAuth()
+        store.clearSnapshot()
         WidgetSyncScheduler.cancelAll(widgetContext)
         WidgetRenderer.updateAllAsync(widgetContext)
         return@Function true
       }
       val auth = WidgetAuth.parse(json) ?: return@Function false
-      if (store.readAuth() == auth) {
+      val previousAuth = store.readAuth()
+      if (previousAuth == auth) {
         // La app la reenvia en cada arranque: si no cambio, solo se levanta una marca de
         // rechazo anterior (la sesion de la app sigue viva) y se asegura el periodico.
         store.isAuthRejected = false
         WidgetSyncScheduler.ensurePeriodic(widgetContext)
         return@Function true
+      }
+      if (previousAuth != null && previousAuth.uid != auth.uid) {
+        store.clearSnapshot()
       }
       if (!store.writeAuth(auth)) return@Function false
       WidgetSyncScheduler.ensurePeriodic(widgetContext)

@@ -209,3 +209,73 @@ describe('platform/widgets — integración con el store', () => {
     expect((await syncWidgetSnapshot(second)).skippedRedundantWrite).toBe(true);
   });
 });
+
+describe('platform/widgets — SEC-10 Swift & Zod safe-integer bounds', () => {
+  it('rejects negative debt or unsafe integers in widgetSnapshotV2Schema', () => {
+    const valid = buildWidgetSnapshot(goldenInput());
+    expect(() => widgetSnapshotV2Schema.parse({ ...valid, totalDebt: -1 })).toThrow();
+    expect(() => widgetSnapshotV2Schema.parse({ ...valid, initialDebt: -1 })).toThrow();
+    expect(() =>
+      widgetSnapshotV2Schema.parse({ ...valid, netCashFlow: Number.MAX_SAFE_INTEGER + 1 })
+    ).toThrow();
+  });
+
+  it('verifies WidgetSnapshotModels.swift enforces ±9_007_199_254_740_991 and non-negative debt guards', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as { readFileSync: (p: string, enc: string) => string };
+    const swift = fs.readFileSync('targets/widgets/WidgetSnapshotModels.swift', 'utf8');
+    expect(swift).toContain('public static let maxSafeInteger = 9_007_199_254_740_991');
+    expect(swift).toContain('Self.isSafeNonNegative(totalDebt)');
+    expect(swift).toContain('Self.isSafeNonNegative(initialDebt)');
+    expect(swift).toContain('Self.isSafeSigned(netCashFlow)');
+    expect(swift).toContain('pendingItems.allSatisfy { Self.isSafeNonNegative($0.amount) }');
+    expect(swift).toContain('totalDebt >= 0');
+  });
+
+  it('SEC-11: masks all monetary amounts when amountsHidden is true and exposes privacy masks in Swift/Kotlin', () => {
+    const masked = buildWidgetSnapshot(goldenInput({ amountsHidden: true }));
+    expect(masked.amountsHidden).toBe(true);
+    expect(masked.plannedIncome).toBe(0);
+    expect(masked.receivedIncome).toBe(0);
+    expect(masked.pendingIncome).toBe(0);
+    expect(masked.plannedExpenses).toBe(0);
+    expect(masked.paidExpenses).toBe(0);
+    expect(masked.pendingExpenses).toBe(0);
+    expect(masked.netCashFlow).toBe(0);
+    expect(masked.totalDebt).toBe(0);
+    expect(masked.initialDebt).toBe(0);
+    expect(masked.paidDebtThisMonth).toBe(0);
+    expect(masked.reserveBalance).toBe(0);
+    expect(masked.savingsBalance).toBe(0);
+    expect(masked.otherSavingsBalance).toBe(0);
+    expect(masked.totalSavings).toBe(0);
+    expect(masked.checklistCompleted).toBe(6);
+    expect(masked.checklistTotal).toBe(12);
+    expect(masked.pendingItems.every((item) => item.amount === 0)).toBe(true);
+    expect(
+      masked.trend.every(
+        (point) => point.receivedIncome === 0 && point.paidExpenses === 0 && point.netCashFlow === 0
+      )
+    ).toBe(true);
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as { readFileSync: (p: string, enc: string) => string };
+    const swiftModels = fs.readFileSync('targets/widgets/WidgetSnapshotModels.swift', 'utf8');
+    const swiftTheme = fs.readFileSync('targets/widgets/WidgetTheme.swift', 'utf8');
+    const kotlinModel = fs.readFileSync(
+      'modules/bflow-widgets/android/src/main/java/com/bflow/widgets/model/WidgetSnapshot.kt',
+      'utf8'
+    );
+    const kotlinRenderer = fs.readFileSync(
+      'modules/bflow-widgets/android/src/main/java/com/bflow/widgets/widget/WidgetRenderer.kt',
+      'utf8'
+    );
+
+    expect(swiftModels).toContain('public let amountsHidden: Bool?');
+    expect(swiftTheme).toContain('if isAmountsHidden { return "\\(currencySymbol) ••••••" }');
+    expect(swiftTheme).toContain('if isAmountsHidden { return "monto oculto" }');
+    expect(kotlinModel).toContain('val amountsHidden: Boolean = false');
+    expect(kotlinRenderer).toContain('if (s.amountsHidden) "${s.currencySymbol} ••••••"');
+    expect(kotlinRenderer).toContain('if (s.amountsHidden) "monto oculto"');
+  });
+});

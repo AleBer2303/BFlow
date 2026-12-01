@@ -148,6 +148,12 @@ export function syncWidgetAuth(auth: WidgetAuthV1 | null, bundleIdentifier?: str
   if (json === latestAuthJson) {
     return;
   }
+  const previousUid = getLatestWidgetAuthUidPreview();
+  const nextUid = auth?.uid ?? null;
+  const isAccountChange = previousUid !== null && nextUid !== previousUid;
+  if (isAccountChange) {
+    latestSnapshot = null;
+  }
   const bridge = resolveNativeBridge();
   if (!bridge) {
     latestAuthJson = json;
@@ -161,6 +167,9 @@ export function syncWidgetAuth(auth: WidgetAuthV1 | null, bundleIdentifier?: str
         return;
       }
       const appGroupId = resolveDynamicAppGroupId(bundleIdentifier);
+      if (isAccountChange || json === null) {
+        writeIos(bridge.storage, WIDGET_STORAGE_KEY, null, appGroupId);
+      }
       // Borra copias antiguas (UserDefaults) y reinicia la caché del ID token y su marca de
       // rechazo, para que unas credenciales recién entregadas siempre se vuelvan a probar.
       writeIos(bridge.storage, WIDGET_AUTH_STORAGE_KEY, null, appGroupId);
@@ -168,8 +177,16 @@ export function syncWidgetAuth(auth: WidgetAuthV1 | null, bundleIdentifier?: str
       if (json !== null) {
         writeIos(bridge.storage, WIDGET_AUTH_STORAGE_KEY, json, appGroupId);
       }
-    } else if (!bridge.module.setAuth(json)) {
-      return; // Sin marcar como escrito: el próximo token lo vuelve a intentar.
+      if (isAccountChange) {
+        bridge.storage.reloadWidget();
+      }
+    } else {
+      if (previousUid !== null && nextUid !== null && previousUid !== nextUid) {
+        bridge.module.clear();
+      }
+      if (!bridge.module.setAuth(json)) {
+        return; // Sin marcar como escrito: el próximo token lo vuelve a intentar.
+      }
     }
     latestAuthJson = json;
   } catch {

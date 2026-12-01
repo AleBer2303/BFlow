@@ -10,7 +10,12 @@
  * - Includes payoff projection (`remainingMonths`, `estimatedPayoffMonthKey`).
  */
 
-import { addMonthsToMonthKey, assertValidMonthKey } from '../date/monthKey';
+import {
+  MAX_HORIZON_MONTHS,
+  MAX_MONTH_KEY_YEAR,
+  addMonthsToMonthKey,
+  assertValidMonthKey,
+} from '../date/monthKey';
 import { Debt, DebtPayment, MonthEntry } from '../models/types';
 import { assertSafeMoneyInteger, sumMoneyIntegers } from '../money/money';
 
@@ -185,6 +190,22 @@ export function projectDebtPayoff(
   }
 
   const remainingMonths = Math.ceil(totalRemainingDebt / monthlyInstallment);
+  if (remainingMonths > MAX_HORIZON_MONTHS) {
+    return {
+      remainingMonths,
+      estimatedPayoffMonthKey: null,
+    };
+  }
+
+  const [yearStr, monthStr] = currentMonthKey.split('-');
+  const projectedYear = Math.floor((Number(yearStr) * 12 + (Number(monthStr) - 1) + remainingMonths) / 12);
+  if (projectedYear > MAX_MONTH_KEY_YEAR) {
+    return {
+      remainingMonths,
+      estimatedPayoffMonthKey: null,
+    };
+  }
+
   const estimatedPayoffMonthKey = addMonthsToMonthKey(currentMonthKey, remainingMonths);
 
   return {

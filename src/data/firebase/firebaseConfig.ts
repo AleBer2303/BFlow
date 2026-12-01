@@ -18,15 +18,11 @@ import {
   type Auth,
 } from 'firebase/auth';
 import {
-  CACHE_SIZE_UNLIMITED,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
-import { Platform } from 'react-native';
 import { installAppCheck, type AppCheckStatus } from '../../platform/appCheck/installAppCheck';
 import { isDemoModeEnabled } from '../../platform/mode/demoMode';
 import { resolveFirebaseAuthPersistence } from './authPersistence';
@@ -173,24 +169,14 @@ export function getFirebaseDb(): Firestore {
   }
   const app = getFirebaseApp();
   try {
-    const localCache =
-      Platform.OS === 'web' && typeof indexedDB !== 'undefined'
-        ? persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-            cacheSizeBytes: CACHE_SIZE_UNLIMITED,
-          })
-        : memoryLocalCache();
+    // SEC-02 / ADR 0040: Usar memoryLocalCache() en todas las plataformas (incluido Web)
+    // para evitar persistir datos financieros en claro en IndexedDB; el arranque rápido
+    // offline usa accountCache cifrado con AES-256-CTR + HMAC-SHA256.
     cachedDb = initializeFirestore(app, {
-      localCache,
+      localCache: memoryLocalCache(),
     });
   } catch {
-    try {
-      cachedDb = initializeFirestore(app, {
-        localCache: memoryLocalCache(),
-      });
-    } catch {
-      cachedDb = getFirestore(app);
-    }
+    cachedDb = getFirestore(app);
   }
   return cachedDb;
 }

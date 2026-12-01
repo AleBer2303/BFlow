@@ -13,13 +13,17 @@
  *
  * Keys and IVs come only from a CSPRNG (`secureRandom.ts`, ADR 0027).
  *
- * Ciphertext envelope format:
- *   `enc:v1:<ivHex(32)>:<cipherHex>:<hmacSha256Hex(64)>`
+ * Ciphertext envelope formats:
+ *   - v1 (legacy): `enc:v1:<ivHex(32)>:<cipherHex>:<hmacSha256Hex(64)>`
+ *   - v2 (AAD key-bound): `enc:v2:<ivHex(32)>:<cipherHex>:<hmacSha256Hex(64)>`, where HMAC-SHA256
+ *     authenticates `enc:v2:<keyByteLen>:<associatedKey>:<ivHex>:<cipherHex>` (SEC-11).
  */
 
 import { resolveSecureRandomFill, SecureRandomUnavailableError } from './secureRandom';
 
-export const ENCRYPTED_PAYLOAD_PREFIX = 'enc:v1:';
+export const ENCRYPTED_PAYLOAD_V1_PREFIX = 'enc:v1:';
+export const ENCRYPTED_PAYLOAD_V2_PREFIX = 'enc:v2:';
+export const ENCRYPTED_PAYLOAD_PREFIX = ENCRYPTED_PAYLOAD_V1_PREFIX;
 
 /**
  * Pepper of every build that does not define `EXPO_PUBLIC_LOCAL_CIPHER_PEPPER` (all of them up to
@@ -500,13 +504,31 @@ function findAuthenticatingKeyPair(
 }
 
 export function isEncryptedStoragePayload(value: string): boolean {
-  return typeof value === 'string' && value.startsWith(ENCRYPTED_PAYLOAD_PREFIX);
+  return (
+    typeof value === 'string' &&
+    (value.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX) ||
+      value.startsWith(ENCRYPTED_PAYLOAD_V1_PREFIX))
+  );
+}
+
+export function isLegacyEncryptedStoragePayload(value: string): boolean {
+  return typeof value === 'string' && value.startsWith(ENCRYPTED_PAYLOAD_V1_PREFIX);
+}
+
+function buildAuthenticatedV2Payload(
+  associatedKey: string,
+  ivHex: string,
+  cipherHex: string
+): string {
+  const keyByteLen = utf8ToBytes(associatedKey).length;
+  return `${ENCRYPTED_PAYLOAD_V2_PREFIX}${keyByteLen}:${associatedKey}:${ivHex}:${cipherHex}`;
 }
 
 export function encryptStorageValue(
   plainText: string,
   secretToken: string,
-  customPepper?: string
+  customPepper?: string,
+  associatedKey?: string
 ): string {
   const { roundKeys, macKey } = getDerivedKeyPair(secretToken, customPepper);
   const iv = randomBytes(16);
@@ -515,7 +537,14 @@ export function encryptStorageValue(
 
   const ivHex = bytesToHex(iv);
   const cipherHex = bytesToHex(cipherBytes);
-  const authenticatedPayload = `${ENCRYPTED_PAYLOAD_PREFIX}${ivHex}:${cipherHex}`;
+
+  if (associatedKey !== undefined) {
+    const authenticatedPayload = buildAuthenticatedV2Payload(associatedKey, ivHex, cipherHex);
+    const macHex = bytesToHex(hmacSha256(macKey, utf8ToBytes(authenticatedPayload)));
+    return `${ENCRYPTED_PAYLOAD_V2_PREFIX}${ivHex}:${cipherHex}:${macHex}`;
+  }
+
+  const authenticatedPayload = `${ENCRYPTED_PAYLOAD_V1_PREFIX}${ivHex}:${cipherHex}`;
   const macHex = bytesToHex(hmacSha256(macKey, utf8ToBytes(authenticatedPayload)));
 
   return `${authenticatedPayload}:${macHex}`;
@@ -524,13 +553,20 @@ export function encryptStorageValue(
 export function decryptStorageValue(
   storedValue: string,
   secretToken: string,
-  customPepper?: string
+  customPepper?: string,
+  associatedKey?: string
 ): string | null {
   if (!isEncryptedStoragePayload(storedValue)) {
     return null;
   }
 
-  const body = storedValue.slice(ENCRYPTED_PAYLOAD_PREFIX.length);
+  const isV2 = storedValue.startsWith(ENCRYPTED_PAYLOAD_V2_PREFIX);
+  if (isV2 && associatedKey === undefined) {
+    return null;
+  }
+
+  const prefix = isV2 ? ENCRYPTED_PAYLOAD_V2_PREFIX : ENCRYPTED_PAYLOAD_V1_PREFIX;
+  const body = storedValue.slice(prefix.length);
   const parts = body.split(':');
   if (parts.length !== 3) {
     return null;
@@ -543,7 +579,9 @@ export function decryptStorageValue(
     return null;
   }
 
-  const authenticatedPayload = `${ENCRYPTED_PAYLOAD_PREFIX}${ivHex}:${cipherHex}`;
+  const authenticatedPayload = isV2
+    ? buildAuthenticatedV2Payload(associatedKey!, ivHex, cipherHex)
+    : `${ENCRYPTED_PAYLOAD_V1_PREFIX}${ivHex}:${cipherHex}`;
   const normalizedMacHex = macHex.toLowerCase();
   const activePepper = resolveApplicationPepper(customPepper);
   const keyPair =

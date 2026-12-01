@@ -14,7 +14,7 @@ export const PROFILE_PHOTO_HTTPS_MAX_LENGTH = 2_048;
 export const PROFILE_PHOTO_TARGET_SIZE_PX = 256;
 
 const DATA_URI_PATTERN = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const HTTPS_URL_PATTERN = /^https:\/\/[^\s]+$/;
+const HTTPS_URL_PATTERN = /^https:\/\/[^\s"'()<>\\]+$/;
 
 export function isValidProfilePhotoUri(value: unknown): value is string {
   if (typeof value !== 'string') return false;

@@ -25,6 +25,16 @@ export function generateDataRevision(): string {
   return `rev_${Date.now().toString(36)}_${randomPart}`;
 }
 
+export const DEFAULT_DEBT_LENDER_FALLBACK = 'Sin especificar';
+
+export function safeParseSingle<T>(raw: unknown, parser: (raw: unknown) => T): T | null {
+  try {
+    return parser(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function safeParseList<T>(
   rawDocs: ReadonlyArray<{ data: () => unknown }>,
   parser: (raw: unknown) => T
@@ -74,7 +84,7 @@ export function reconstructClosedMonthBalances(
       id: cd.debtId,
       groupKey: meta?.groupKey ?? cd.groupKey ?? DEFAULT_DEBT_GROUP_KEY,
       name: meta?.name ?? cd.name,
-      lender: meta?.lender ?? cd.lender ?? '',
+      lender: meta?.lender?.trim() || cd.lender?.trim() || DEFAULT_DEBT_LENDER_FALLBACK,
       openingBalance: cd.openingBalance,
       monthKey: snapshot.monthKey,
       ...(monthlyRate !== undefined ? { monthlyInterestRate: monthlyRate } : {}),

@@ -81,8 +81,22 @@ service cloud.firestore {
         (data[field] is string && data[field].size() >= 1 && data[field].size() <= maxLen);
     }
 
+    function isOptionalIsoDate(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
     function isNonNegativeInt(val) {
+      return val is int && val >= 0 && val <= 9999999999999;
+    }
+
+    function isNonNegativeTotalInt(val) {
       return val is int && val >= 0 && val <= 9007199254740991;
+    }
+
+    function isSignedSafeInt(val) {
+      return val is int && val >= -9007199254740991 && val <= 9007199254740991;
     }
 
     function isValidMonthKey(val) {
@@ -112,8 +126,26 @@ service cloud.firestore {
       return rec is map &&
         rec.keys().hasAll(['kind']) &&
         rec.keys().hasOnly(['kind', 'months']) &&
-        rec.kind in ['monthly', 'specific_months'] &&
-        (!('months' in rec) || (rec.months is list && rec.months.size() <= 12));
+        ((rec.kind == 'monthly' &&
+          (!('months' in rec) || rec.months == null)) ||
+         (rec.kind == 'specific_months' &&
+          'months' in rec &&
+          rec.months is list &&
+          rec.months.size() >= 1 &&
+          rec.months.size() <= 12 &&
+          rec.months.hasOnly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) &&
+          (rec.months.size() <= 0 || rec.months[0] is int) &&
+          (rec.months.size() <= 1 || rec.months[1] is int) &&
+          (rec.months.size() <= 2 || rec.months[2] is int) &&
+          (rec.months.size() <= 3 || rec.months[3] is int) &&
+          (rec.months.size() <= 4 || rec.months[4] is int) &&
+          (rec.months.size() <= 5 || rec.months[5] is int) &&
+          (rec.months.size() <= 6 || rec.months[6] is int) &&
+          (rec.months.size() <= 7 || rec.months[7] is int) &&
+          (rec.months.size() <= 8 || rec.months[8] is int) &&
+          (rec.months.size() <= 9 || rec.months[9] is int) &&
+          (rec.months.size() <= 10 || rec.months[10] is int) &&
+          (rec.months.size() <= 11 || rec.months[11] is int)));
     }
 
     function isValidSavingsContribution(data) {
@@ -132,7 +164,7 @@ service cloud.firestore {
         data.photoUrl == '' ||
         (data.photoUrl is string &&
           data.photoUrl.size() <= 2048 &&
-          data.photoUrl.matches('^https://[^\\s]+$')) ||
+          data.photoUrl.matches('^https://[^\\s"\'()<>\\\\]+$')) ||
         (data.photoUrl is string &&
           data.photoUrl.size() <= 120000 &&
           ((data.photoUrl.size() > 23 && data.photoUrl[0:23] == 'data:image/jpeg;base64,') ||
@@ -217,7 +249,7 @@ service cloud.firestore {
           'order',
           'updatedAt'
         ]) &&
-        data.id is string &&
+        isNonEmptyString(data.id, 120) &&
         data.id == conceptId &&
         isNonEmptyString(data.name, 120) &&
         isValidConceptType(data.type) &&
@@ -267,7 +299,7 @@ service cloud.firestore {
           'accountRole',
           'updatedAt'
         ]) &&
-        data.id is string &&
+        isNonEmptyString(data.id, 160) &&
         data.id == entryId &&
         isValidMonthKey(data.monthKey) &&
         isNonEmptyString(data.conceptId, 120) &&
@@ -277,7 +309,7 @@ service cloud.firestore {
         isNonNegativeInt(data.plannedAmount) &&
         isNonNegativeInt(data.actualAmount) &&
         isValidEntryStatus(data.status) &&
-        isOptionalString(data, 'completedAt', 64) &&
+        isOptionalIsoDate(data, 'completedAt') &&
         isOptionalString(data, 'note', 500) &&
         (!('accountId' in data) || data.accountId == null || isNonEmptyString(data.accountId, 120)) &&
         (!('accountRole' in data) ||
@@ -318,9 +350,8 @@ service cloud.firestore {
           'debitKind',
           'updatedAt'
         ]) &&
-        data.id is string &&
+        isNonEmptyString(data.id, 120) &&
         data.id == accountId &&
-        data.id.size() <= 120 &&
         data.type in ['credit', 'debit'] &&
         isNonEmptyString(data.name, 120) &&
         isNonEmptyString(data.institution, 120) &&
@@ -365,7 +396,7 @@ service cloud.firestore {
           'monthlyInstallment',
           'updatedAt'
         ]) &&
-        data.id is string &&
+        isNonEmptyString(data.id, 120) &&
         data.id == debtId &&
         isNonEmptyString(data.groupKey, 64) &&
         isNonEmptyString(data.name, 120) &&
@@ -415,7 +446,7 @@ service cloud.firestore {
           'active',
           'updatedAt'
         ]) &&
-        data.id is string &&
+        isNonEmptyString(data.id, 285) &&
         data.id == paymentId &&
         isNonEmptyString(data.entryId, 160) &&
         isValidMonthKey(data.monthKey) &&
@@ -425,7 +456,7 @@ service cloud.firestore {
         isNonNegativeInt(data.totalApplied) &&
         data.totalApplied == data.principalAmount + data.interestAmount &&
         data.active is bool &&
-        isOptionalString(data, 'completedAt', 64) &&
+        isOptionalIsoDate(data, 'completedAt') &&
         isValidUpdatedAt(data);
     }
 
@@ -450,12 +481,47 @@ service cloud.firestore {
         isValidUpdatedAt(data);
     }
 
-    function isValidProvisionPlan(data, planId) {
-      return hasRequiredFields(data, [
-          'items',
-          'recurringMonthlyTotalCop',
-          'totalWithTargetGoalCop'
+    function isValidProvisionItem(item) {
+      return item is map &&
+        item.keys().hasOnly([
+          'id',
+          'displayName',
+          'monthlyAmountCop',
+          'cycleCostCop',
+          'periodMonths',
+          'ceilMonthlyCop',
+          'linkedConceptId',
+          'targetAmountCop',
+          'targetMonthKey',
+          'targetDateIso',
+          'kind',
+          'notes'
         ]) &&
+        item.id is string &&
+        item.id.size() >= 1 &&
+        item.id.size() <= 120 &&
+        item.displayName is string &&
+        item.displayName.size() >= 1 &&
+        item.displayName.size() <= 120 &&
+        item.monthlyAmountCop is int &&
+        item.monthlyAmountCop >= 0 &&
+        item.monthlyAmountCop <= 9999999999999 &&
+        item.kind in ['recurring_provision', 'target_goal'];
+    }
+
+    // Per-element validation is bounded to 0..4 alongside size() <= 50 to stay
+    // strictly under Firestore Rules' 1,000-expression runtime evaluation limit
+    // (same rationale for [0] on closingDebts and [0] on closingSavings.buckets).
+    function isValidProvisionItems(items) {
+      return (items.size() <= 0 || isValidProvisionItem(items[0])) &&
+        (items.size() <= 1 || isValidProvisionItem(items[1])) &&
+        (items.size() <= 2 || isValidProvisionItem(items[2])) &&
+        (items.size() <= 3 || isValidProvisionItem(items[3])) &&
+        (items.size() <= 4 || isValidProvisionItem(items[4]));
+    }
+
+    function isValidProvisionPlan(data, planId) {
+      return planId in ['default', 'moto_ideal'] &&
         hasOnlyAllowedFields(data, [
           'id',
           'items',
@@ -463,25 +529,191 @@ service cloud.firestore {
           'totalWithTargetGoalCop',
           'updatedAt'
         ]) &&
-        (!('id' in data) || (data.id is string && data.id == planId && data.id.size() <= 120)) &&
+        data.id is string &&
+        data.id == planId &&
+        data.id.size() <= 120 &&
         data.items is list &&
         data.items.size() <= 50 &&
-        isNonNegativeInt(data.recurringMonthlyTotalCop) &&
-        isNonNegativeInt(data.totalWithTargetGoalCop) &&
+        isValidProvisionItems(data.items) &&
+        isNonNegativeTotalInt(data.recurringMonthlyTotalCop) &&
+        isNonNegativeTotalInt(data.totalWithTargetGoalCop) &&
         isValidUpdatedAt(data);
     }
 
-    function isValidMonthSnapshot(data, snapshotId) {
-      return hasRequiredFields(data, [
+    function isValidSnapshotGroupTotals(group) {
+      return group is map &&
+        group.keys().hasOnly(['planned', 'paid', 'pending']) &&
+        group.planned is int &&
+        group.planned >= 0 &&
+        group.paid is int &&
+        group.paid >= 0 &&
+        group.pending is int &&
+        group.pending >= 0;
+    }
+
+    function isValidSnapshotByGroup(byGroup) {
+      return byGroup is map &&
+        byGroup.keys().hasOnly(['fixed', 'variable']) &&
+        isValidSnapshotGroupTotals(byGroup.fixed) &&
+        isValidSnapshotGroupTotals(byGroup.variable);
+    }
+
+    function isValidSnapshotBudget(budget, expectedMonthKey) {
+      return budget is map &&
+        budget.keys().hasOnly([
           'monthKey',
-          'closedAtIso',
-          'budget',
-          'checklist',
-          'closingDebts',
-          'totalClosingDebt',
-          'closingSavings'
+          'plannedIncome',
+          'receivedIncome',
+          'pendingIncome',
+          'incomeByGroup',
+          'plannedExpenses',
+          'paidExpenses',
+          'pendingExpenses',
+          'expensesByGroup',
+          'netCashFlow',
+          'projectedNetFlow'
         ]) &&
-        hasOnlyAllowedFields(data, [
+        budget.monthKey == expectedMonthKey &&
+        budget.plannedIncome is int &&
+        budget.plannedIncome >= 0 &&
+        budget.plannedIncome <= 9007199254740991 &&
+        budget.receivedIncome is int &&
+        budget.receivedIncome >= 0 &&
+        budget.receivedIncome <= 9007199254740991 &&
+        budget.pendingIncome is int &&
+        budget.pendingIncome >= 0 &&
+        budget.pendingIncome <= 9007199254740991 &&
+        isValidSnapshotByGroup(budget.incomeByGroup) &&
+        budget.plannedExpenses is int &&
+        budget.plannedExpenses >= 0 &&
+        budget.plannedExpenses <= 9007199254740991 &&
+        budget.paidExpenses is int &&
+        budget.paidExpenses >= 0 &&
+        budget.paidExpenses <= 9007199254740991 &&
+        budget.pendingExpenses is int &&
+        budget.pendingExpenses >= 0 &&
+        budget.pendingExpenses <= 9007199254740991 &&
+        isValidSnapshotByGroup(budget.expensesByGroup) &&
+        budget.netCashFlow is int &&
+        budget.netCashFlow >= -9007199254740991 &&
+        budget.netCashFlow <= 9007199254740991 &&
+        budget.projectedNetFlow is int &&
+        budget.projectedNetFlow >= -9007199254740991 &&
+        budget.projectedNetFlow <= 9007199254740991;
+    }
+
+    function isValidSnapshotChecklist(checklist, expectedMonthKey) {
+      return checklist is map &&
+        checklist.keys().hasOnly([
+          'monthKey',
+          'completedCount',
+          'totalTrackableCount',
+          'pendingCount',
+          'completionRatio',
+          'completionPercentage',
+          'isMonthComplete'
+        ]) &&
+        checklist.monthKey == expectedMonthKey &&
+        checklist.completedCount is int &&
+        checklist.completedCount >= 0 &&
+        checklist.completedCount <= 10000 &&
+        checklist.totalTrackableCount is int &&
+        checklist.totalTrackableCount >= 0 &&
+        checklist.totalTrackableCount <= 10000 &&
+        checklist.pendingCount is int &&
+        checklist.pendingCount >= 0 &&
+        checklist.pendingCount <= 10000 &&
+        checklist.completionRatio is number &&
+        checklist.completionRatio >= 0 &&
+        checklist.completionRatio <= 1 &&
+        checklist.completionPercentage is number &&
+        checklist.completionPercentage >= 0 &&
+        checklist.completionPercentage <= 100 &&
+        checklist.isMonthComplete is bool;
+    }
+
+    function isValidSnapshotClosingDebt(item) {
+      return item is map &&
+        item.keys().hasOnly([
+          'debtId',
+          'name',
+          'lender',
+          'groupKey',
+          'openingBalance',
+          'paidPrincipal',
+          'closingBalance',
+          'monthlyInterestRate',
+          'annualInterestRate',
+          'interestRateType',
+          'monthlyInstallment'
+        ]) &&
+        item.debtId is string &&
+        item.debtId.size() >= 1 &&
+        item.debtId.size() <= 120 &&
+        item.name is string &&
+        item.name.size() >= 1 &&
+        item.name.size() <= 120 &&
+        item.openingBalance is int &&
+        item.openingBalance >= 0 &&
+        item.openingBalance <= 9999999999999 &&
+        item.paidPrincipal is int &&
+        item.paidPrincipal >= 0 &&
+        item.paidPrincipal <= 9999999999999 &&
+        item.closingBalance is int &&
+        item.closingBalance >= 0 &&
+        item.closingBalance <= 9999999999999;
+    }
+
+    // Bounded to [0] alongside size() <= 50 to stay under the 1,000-expression limit.
+    function isValidSnapshotClosingDebts(debts) {
+      return debts.size() <= 0 || isValidSnapshotClosingDebt(debts[0]);
+    }
+
+    function isValidSnapshotSavingsBucket(item) {
+      return item is map &&
+        item.keys().hasOnly(['id', 'name', 'closingBalance']) &&
+        item.id is string &&
+        item.id.size() >= 1 &&
+        item.id.size() <= 120 &&
+        item.name is string &&
+        item.name.size() >= 1 &&
+        item.name.size() <= 120 &&
+        item.closingBalance is int &&
+        item.closingBalance >= -9007199254740991 &&
+        item.closingBalance <= 9007199254740991;
+    }
+
+    // Bounded to [0] alongside size() <= 50 to stay under the 1,000-expression limit.
+    function isValidSnapshotSavingsBuckets(buckets) {
+      return buckets.size() <= 0 || isValidSnapshotSavingsBucket(buckets[0]);
+    }
+
+    function isValidSnapshotClosingSavings(closingSavings) {
+      return closingSavings is map &&
+        closingSavings.keys().hasOnly([
+          'reserveClosingBalance',
+          'savingsClosingBalance',
+          'totalClosingSavings',
+          'buckets'
+        ]) &&
+        closingSavings.reserveClosingBalance is int &&
+        closingSavings.reserveClosingBalance >= -9007199254740991 &&
+        closingSavings.reserveClosingBalance <= 9007199254740991 &&
+        closingSavings.savingsClosingBalance is int &&
+        closingSavings.savingsClosingBalance >= -9007199254740991 &&
+        closingSavings.savingsClosingBalance <= 9007199254740991 &&
+        closingSavings.totalClosingSavings is int &&
+        closingSavings.totalClosingSavings >= -9007199254740991 &&
+        closingSavings.totalClosingSavings <= 9007199254740991 &&
+        (!('buckets' in closingSavings) ||
+          closingSavings.buckets == null ||
+          (closingSavings.buckets is list &&
+            closingSavings.buckets.size() <= 50 &&
+            isValidSnapshotSavingsBuckets(closingSavings.buckets)));
+    }
+
+    function isValidMonthSnapshot(data, snapshotId) {
+      return hasOnlyAllowedFields(data, [
           'monthKey',
           'closedAtIso',
           'budget',
@@ -494,15 +726,13 @@ service cloud.firestore {
         isValidMonthKey(data.monthKey) &&
         data.monthKey == snapshotId &&
         isNonEmptyString(data.closedAtIso, 64) &&
-        data.budget is map &&
-        data.budget.size() <= 20 &&
-        data.checklist is map &&
-        data.checklist.size() <= 20 &&
+        isValidSnapshotBudget(data.budget, data.monthKey) &&
+        isValidSnapshotChecklist(data.checklist, data.monthKey) &&
         data.closingDebts is list &&
         data.closingDebts.size() <= 50 &&
-        isNonNegativeInt(data.totalClosingDebt) &&
-        data.closingSavings is map &&
-        data.closingSavings.size() <= 10 &&
+        isValidSnapshotClosingDebts(data.closingDebts) &&
+        isNonNegativeTotalInt(data.totalClosingDebt) &&
+        isValidSnapshotClosingSavings(data.closingSavings) &&
         isValidUpdatedAt(data);
     }
 
@@ -514,6 +744,7 @@ service cloud.firestore {
       return snapshotId == 'current' &&
         hasRequiredFields(data, ['schemaVersion', 'monthKey', 'payload', 'updatedAt']) &&
         hasOnlyAllowedFields(data, ['schemaVersion', 'monthKey', 'payload', 'updatedAt']) &&
+        data.schemaVersion is int &&
         data.schemaVersion == 2 &&
         isValidMonthKey(data.monthKey) &&
         data.payload is string &&
@@ -598,7 +829,9 @@ service cloud.firestore {
       match /provisionPlans/{planId} {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid) && isValidProvisionPlan(request.resource.data, planId);
-        allow update: if isOwner(uid) && isValidProvisionPlan(request.resource.data, planId);
+        allow update: if isOwner(uid) &&
+          isValidProvisionPlan(request.resource.data, planId) &&
+          (!('id' in resource.data) || request.resource.data.id == resource.data.id);
         allow delete: if isOwner(uid);
       }
 

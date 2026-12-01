@@ -262,7 +262,9 @@ export function schedulePersistedAccountSave(
   dataRevision?: string
 ): void {
   if (!uid) return;
-  const inheritedRevision = dataRevision ?? data.dataRevision ?? pendingSaveEntry?.dataRevision;
+  const pendingRevision =
+    pendingSaveEntry?.uid === uid ? pendingSaveEntry.dataRevision : undefined;
+  const inheritedRevision = dataRevision ?? data.dataRevision ?? pendingRevision;
   pendingSaveEntry = {
     uid,
     data,

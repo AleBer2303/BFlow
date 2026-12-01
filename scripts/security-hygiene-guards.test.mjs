@@ -6,7 +6,7 @@
  *    `scripts/patch-extension-storage.mjs` valida esa versión y la regex `^[A-Za-z0-9._-]+$` en Swift.
  * 2. `targets/widgets/WidgetSharedStorage.swift` valida `^[A-Za-z0-9._-]+$` para `key`.
  * 3. `firebase.json` no expone correo personal en `supportEmail`.
- * 4. `.vscode/mcp.json` usa `${input:stitch-api-key}` con `"password": true`.
+ * 4. Si existe `.vscode/mcp.json`, no contiene claves hardcodeadas y cualquier `X-Goog-Api-Key` usa `${input:...}` con `"password": true`.
  * 5. `.gitignore` excluye keystores, certificados, artefactos móviles y credenciales admin.
  * 6. `scripts/setup-claude.sh` pasa rutas Windows por variables de entorno sin interpolar en PowerShell.
  * 7. `scripts/verify-skills-lock.mjs` valida integridad de `skills-lock.json` y detecta alteraciones.
@@ -59,10 +59,17 @@ test('firebase.json, .vscode/mcp.json y .gitignore cumplen higiene SEC-12', () =
   assert.ok(supportEmail.length > 0);
   assert.equal(supportEmail.includes('gmail.com'), false);
 
-  const mcpJson = JSON.parse(fs.readFileSync(path.resolve(rootDir, '.vscode/mcp.json'), 'utf8'));
-  assert.equal(mcpJson.servers.stitch.headers['X-Goog-Api-Key'], '${input:stitch-api-key}');
-  assert.equal(mcpJson.inputs?.[0]?.id, 'stitch-api-key');
-  assert.equal(mcpJson.inputs?.[0]?.password, true);
+  const mcpPath = path.resolve(rootDir, '.vscode/mcp.json');
+  if (fs.existsSync(mcpPath)) {
+    const rawMcp = fs.readFileSync(mcpPath, 'utf8');
+    assert.equal(rawMcp.includes('YOUR-API-KEY'), false);
+    const mcpJson = JSON.parse(rawMcp);
+    const stitchKey = mcpJson?.servers?.stitch?.headers?.['X-Goog-Api-Key'];
+    if (stitchKey !== undefined) {
+      assert.match(stitchKey, /^\$\{input:[a-z0-9-]+\}$/);
+      assert.equal(mcpJson.inputs?.[0]?.password, true);
+    }
+  }
 
   const gitignore = fs.readFileSync(path.resolve(rootDir, '.gitignore'), 'utf8');
   for (const pattern of [

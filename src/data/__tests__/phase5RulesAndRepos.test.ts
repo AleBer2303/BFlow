@@ -232,7 +232,7 @@ describe('Phase 5 (SEC-09 / SEC-10): Zod bounds, repository writes, and firestor
     // saveSavingsBucket rejects oversized amounts via serializeSavingsBucketForFirestore
     await expect(
       repo.saveSavingsBucket('uid_1', 'reserve', MAX_SINGLE_MONEY_AMOUNT + 1, '2026-10', 'Reserva')
-    ).rejects.toThrow(/non-negative safe integer/);
+    ).rejects.toThrow(/safe integer between/);
   });
 
   it('handles malformed documents in toggleEntryCompletion, addMonthEntry, and deleteOrResetEntry without throwing raw ZodError', async () => {

@@ -79,6 +79,11 @@
     },
     "@bacons/apple-targets": {
       "glob": "^14.0.6"
+    },
+    "cross-spawn": "^7.1.2",
+    "test-exclude@7": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.9"
     }
   }
 }

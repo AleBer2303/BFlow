@@ -99,6 +99,10 @@ service cloud.firestore {
       return val is int && val >= 0 && val <= 9007199254740991;
     }
 
+    function isSignedMoneyInt(val) {
+      return val is int && val >= -9999999999999 && val <= 9999999999999;
+    }
+
     function isSignedSafeInt(val) {
       return val is int && val >= -9007199254740991 && val <= 9007199254740991;
     }
@@ -490,7 +494,9 @@ service cloud.firestore {
         isNonEmptyString(data.id, 120) &&
         data.id == bucketId &&
         isNonEmptyString(data.name, 120) &&
-        isNonNegativeInt(data.openingBalance) &&
+        // ADR 0044: con signo, como closingSavings del snapshot; el cierre de mes abre el
+        // bolsillo con el saldo de cierre, que es negativo si se gastó más de lo recibido.
+        isSignedMoneyInt(data.openingBalance) &&
         (!('monthKey' in data) || data.monthKey == null || isValidMonthKey(data.monthKey)) &&
         isValidUpdatedAt(data);
     }

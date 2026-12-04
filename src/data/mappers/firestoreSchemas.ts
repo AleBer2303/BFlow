@@ -51,6 +51,19 @@ export const signedIntSchema = z
     message: 'Amount must be a safe integer',
   });
 
+/** A single signed money amount, capped like `nonNegativeIntSchema` on both sides. */
+export const signedMoneyIntSchema = z
+  .number()
+  .refine(
+    (val) =>
+      Number.isSafeInteger(val) &&
+      val >= -MAX_SINGLE_MONEY_AMOUNT &&
+      val <= MAX_SINGLE_MONEY_AMOUNT,
+    {
+      message: 'Amount must be a safe integer between -9,999,999,999,999 and 9,999,999,999,999',
+    }
+  );
+
 /** @deprecated use nonNegativeIntSchema */
 export const nonNegativeCopIntSchema = nonNegativeIntSchema;
 /** @deprecated use signedIntSchema */
@@ -177,7 +190,9 @@ export const debtPaymentSchema: z.ZodType<DebtPayment> = z
 export const savingsBucketSchema: z.ZodType<SavingsBucket> = z.object({
   id: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
-  openingBalance: nonNegativeIntSchema,
+  // ADR 0044: signed, like `closingSavings` in the snapshot. Closing a month opens the next
+  // month's bucket with the closing balance, which is negative after spending more than received.
+  openingBalance: signedMoneyIntSchema,
   monthKey: monthKeyStringSchema.optional(),
 });
 

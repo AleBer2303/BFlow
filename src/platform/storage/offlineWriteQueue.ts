@@ -52,6 +52,12 @@ export interface QueuedWritePayloads {
     createdPayments?: DebtPayment[];
   };
   save_concept: { concept: Concept };
+  /** ADR 0045: a recurring concept and the pending movements of the next months it changed. */
+  save_concept_and_later_entries: {
+    concept: Concept;
+    savedEntries: MonthEntry[];
+    deletedEntryIds: string[];
+  };
   delete_concept: { conceptId: string };
   save_debt: { debt: Debt };
   delete_debt: { debtId: string };
@@ -130,6 +136,11 @@ const PAYLOAD_SCHEMAS: { [K in QueuedWriteType]: z.ZodType } = {
     createdPayments: entityList.optional(),
   }),
   save_concept: z.looseObject({ concept: entityShape }),
+  save_concept_and_later_entries: z.looseObject({
+    concept: entityShape,
+    savedEntries: z.array(entryShape),
+    deletedEntryIds: z.array(idString),
+  }),
   delete_concept: z.looseObject({ conceptId: idString }),
   save_debt: z.looseObject({ debt: entityShape }),
   delete_debt: z.looseObject({ debtId: idString }),
@@ -301,6 +312,9 @@ export function getOperationTargetKey(op: QueuedWriteRequest): string | null {
       return `entry_${op.payload.entryId}`;
     case 'save_concept':
       return `concept_${op.payload.concept.id}`;
+    case 'save_concept_and_later_entries':
+      // Touches several movements: it is never merged nor dropped, only kept in FIFO order.
+      return null;
     case 'delete_concept':
       return `concept_${op.payload.conceptId}`;
     case 'save_debt':
@@ -782,6 +796,14 @@ async function executeQueuedOperation(
       return;
     case 'save_concept':
       await repo.saveConcept(uid, op.payload.concept);
+      return;
+    case 'save_concept_and_later_entries':
+      await repo.saveConceptAndLaterEntries(
+        uid,
+        op.payload.concept,
+        op.payload.savedEntries,
+        op.payload.deletedEntryIds
+      );
       return;
     case 'delete_concept':
       await repo.deleteConcept(uid, op.payload.conceptId);

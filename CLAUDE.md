@@ -159,6 +159,15 @@ src/app/index.tsx  ──(hooks/props)──>  features/*/components
   - `loadFullCloudAccount` hace una consulta más: `phase4FirestoreReads.test.ts` espera 7 `getDocs` y 35 documentos.
   - Sin verificar contra el emulador ni en un dispositivo.
 
+- **Movimientos recurrentes entre meses (ADR 0045):**
+  - Un mes que ya existe nunca se vuelve a planear: al volver a cerrar un mes reabierto, `closeCurrentMonth` pasa `existingNextMonth` y el mes siguiente conserva sus movimientos, deudas y bolsillos. Solo se recalculan los saldos de apertura.
+  - Por eso los cambios llegan a los meses abiertos posteriores en el momento del cambio, con `propagateConceptChangeToLaterMonths`. Solo toca pendientes, solo lo que cambió, y nunca crea los que faltan. Se persiste con `persistLaterMonthsChange` (`slices/laterMonthsSync.ts`, operación `save_concept_and_later_entries`) después de la escritura del propio movimiento.
+  - El concepto guarda la tarjeta del último movimiento (`defaultAccountId` / `defaultAccountRole`) y el mes en que deja de repetirse (`inactiveFromMonthKey`, «Este y los siguientes»).
+  - Un mes planeado toma la tarjeta de cada concepto del mes anterior (`ensureMonthPlan(…, previousMonthEntries)`); la del concepto solo si allí no tiene movimiento (§2.8).
+  - Eliminar en el checklist un movimiento que se repite (`conceptRepeatsAfterMonth`) abre `ChecklistDeleteScopeCard`: «Solo de <mes>» (`scope: 'month'`) o «De <mes> en adelante» (`'following'`). Como se abre arriba del checklist, la página sube suave hasta el inicio al terminar de montarse, igual que con el formulario de editar (`usePageScroll().scrollToTop` de `KeyboardAwareScrollView`, una vez por apertura).
+  - «Solo de <mes>» (y eliminar un movimiento que no se repite) guarda el mes en `concept.skippedMonthKeys` (§2.9, hasta 36 meses): `ensureMonthPlan` no lo vuelve a crear si ese mes se elimina y se planea otra vez. Registrarlo de nuevo en ese mes lo quita de la lista (`withoutSkippedMonth`).
+  - **Límite de 1.000 expresiones de las reglas (§2.7):** los validadores de `monthSnapshots` solo revisan la forma; los rangos los valida Zod. La versión con todos los rangos (SEC-09) rechazaba todo cierre de mes con `permission-denied`, y los tests de Jest no lo detectan porque solo leen el texto de `firestore.rules`. Un cambio en esas reglas se prueba con el emulador (`firebase emulators:start --only firestore --project demo-bflow`). Si Java falla en Windows con `Unable to establish loopback connection`, define `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:/tmp/jud`.
+
 - **Gráficos (Fase 6, ADR 0020):** `src/design-system/components/charts/` (`BarChart`, `LineChart` y `DonutChart` con `react-native-svg`, animados por `chartTransition.ts`), con datos de `src/domain/analytics/chartSeries.ts`:
   - Un mes cerrado anterior al activo lee su snapshot. El mes activo, aunque esté cerrado, y los meses abiertos se calculan en vivo, igual que las tarjetas.
   - La ventana es de 6 meses hasta el mes activo. Cada gráfico muestra los que caben con el objetivo táctil completo por columna (`useChartWindow`).

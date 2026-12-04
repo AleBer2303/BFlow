@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { MAX_HORIZON_MONTHS } from '../../domain/date/monthKey';
 import { MAX_SINGLE_MONEY_AMOUNT } from '../../domain/money/money';
+import { MAX_SKIPPED_MONTH_KEYS } from '../../domain/checklist/checklist';
 import {
   migrateRawConcept,
   migrateRawMonthSnapshot,
@@ -93,6 +94,11 @@ export const conceptSchema: z.ZodType<Concept, unknown> = z.object({
   defaultTargetDebtId: z.string().min(1).max(120).optional(),
   savingsContribution: savingsContributionRuleSchema.optional(),
   provisionCategoryKey: z.string().min(1).max(64).optional(),
+  // ADR 0045: default card or account and the month the concept stops.
+  defaultAccountId: z.string().min(1).max(120).optional(),
+  defaultAccountRole: z.enum(['purchase', 'payment']).optional(),
+  inactiveFromMonthKey: monthKeyStringSchema.optional(),
+  skippedMonthKeys: z.array(monthKeyStringSchema).max(MAX_SKIPPED_MONTH_KEYS).optional(),
   archived: z.boolean(),
   order: z.number().int().min(0).max(10000),
 });

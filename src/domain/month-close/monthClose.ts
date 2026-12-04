@@ -6,6 +6,9 @@
  * - Automatically rolls over closing debt balances as the `openingBalance` of `nextMonthKey`.
  * - Automatically rolls over closing savings and reserve balances as the `openingBalance` of `nextMonthKey`.
  * - Idempotently initializes the checklist for `nextMonthKey` via `ensureMonthPlan`.
+ * - Closing again a reopened month whose next month already exists (ADR 0045) keeps that month's
+ *   movements as they are (a movement deleted there stays deleted) and its own debts and savings
+ *   buckets; only the opening balances that come from the closed month change.
  */
 
 import { calculateMonthlyBudgetSummary } from '../budget/budgetCalculator';
@@ -30,6 +33,14 @@ export interface CloseMonthInput {
   debts: readonly Debt[];
   debtPayments?: readonly DebtPayment[];
   savingsBuckets: readonly SavingsBucket[];
+  /**
+   * The next month as it is today, when it already exists (the closed month was reopened).
+   * Without it, the next month is planned from the recurring concepts.
+   */
+  existingNextMonth?: {
+    debts: readonly Debt[];
+    savingsBuckets: readonly SavingsBucket[];
+  };
 }
 
 export interface CloseMonthResult {
@@ -183,10 +194,35 @@ export function closeMonthAndRollover(input: CloseMonthInput): CloseMonthResult 
   }));
 
   const existingNextMonthEntries = input.entries.filter((e) => e.monthKey === nextMonthKey);
+  const existingNextMonth = input.existingNextMonth;
+  if (existingNextMonth) {
+    // ADR 0045: the next month keeps its movements, and the debts and buckets created there.
+    const rolledDebtIds = new Set(nextMonthDebts.map((d) => d.id));
+    const rolledBucketIds = new Set(nextMonthSavingsBuckets.map((b) => b.id));
+    return {
+      snapshot,
+      nextMonthKey,
+      nextMonthDebts: [
+        ...nextMonthDebts,
+        ...existingNextMonth.debts
+          .filter((d) => !rolledDebtIds.has(d.id))
+          .map((d) => ({ ...d, monthKey: nextMonthKey })),
+      ],
+      nextMonthSavingsBuckets: [
+        ...nextMonthSavingsBuckets,
+        ...existingNextMonth.savingsBuckets
+          .filter((b) => !rolledBucketIds.has(b.id))
+          .map((b) => ({ ...b })),
+      ],
+      nextMonthEntries: [...existingNextMonthEntries],
+    };
+  }
+
   const nextMonthEntries = ensureMonthPlan(
     nextMonthKey,
     input.concepts,
-    existingNextMonthEntries
+    existingNextMonthEntries,
+    input.entries.filter((e) => e.monthKey === input.closingMonthKey)
   );
 
   return {

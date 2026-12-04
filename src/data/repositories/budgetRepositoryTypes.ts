@@ -128,6 +128,16 @@ export interface BudgetRepository {
     debtPayments?: DebtPayment[]
   ): Promise<void>;
   saveConcept(uid: string, concept: Concept): Promise<void>;
+  /**
+   * ADR 0045: a recurring concept and the pending movements of the next months that its change
+   * rewrote or removed, in one batch (removed movements take their debt payments with them).
+   */
+  saveConceptAndLaterEntries(
+    uid: string,
+    concept: Concept,
+    savedEntries: readonly MonthEntry[],
+    deletedEntryIds: readonly string[]
+  ): Promise<void>;
   deleteConcept(uid: string, conceptId: string): Promise<void>;
   saveDebt(uid: string, debt: Debt): Promise<void>;
   deleteDebt(uid: string, debtId: string): Promise<void>;

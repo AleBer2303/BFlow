@@ -38,7 +38,7 @@ En Web, abrir el Resumen descarga unos 198 KB comprimidos más, después del pri
 - **Android puede volver a verse quieta.** El fallo del ADR 0014 no lanza error: la escena dibuja y la superficie no se refresca, así que el respaldo automático no lo detecta. Si en el teléfono la curva no se anima, basta volver `platformSkins.android.curveStage` a `vector`.
 - **Web lento:** si la carga se nota, lo mismo con `platformSkins.web.curveStage`.
 - La regla keep de `expo.modules.gl.**` (ADR 0013) vuelve a ser necesaria en el `.apk`; sigue en `plugins/withAndroidKeepRules.js`.
-- `curveFrameProbe` vuelve a medir en Android en desarrollo: la línea `[Curva] …` en Metro permite comparar con el ADR 0014.
+- `curveFrameProbe` volvió a medir en Android en desarrollo (la línea `[Curva] …` en Metro, para comparar con el ADR 0014). Se retiró el 2026-12-04 a pedido del propietario.
 
 ## 6. Lienzo transparente y optimización (seguimiento)
 

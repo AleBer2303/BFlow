@@ -225,6 +225,9 @@ export interface SyncSlice {
   ) => Promise<void>;
 }
 
+/** ADR 0045: "Solo este mes" or "Este y los siguientes". */
+export type EntryDeleteScope = 'month' | 'following';
+
 export interface BudgetSlice {
   concepts: Concept[];
   entries: MonthEntry[];
@@ -253,7 +256,11 @@ export interface BudgetSlice {
   ) => Promise<void>;
   deleteConcept: (conceptId: string) => Promise<void>;
   editEntry: (entryId: string, updates: EditEntryUpdates) => Promise<void>;
-  deleteEntryById: (entryId: string) => Promise<void>;
+  /**
+   * Deletes a movement. `scope: 'following'` (ADR 0045) also stops its concept from that month
+   * on and removes its pending movements from the next open months.
+   */
+  deleteEntryById: (entryId: string, options?: { scope?: EntryDeleteScope }) => Promise<void>;
   removeOrResetEntry: (entryId: string) => Promise<void>;
   closeCurrentMonth: (closedAtIso?: string) => Promise<CloseMonthResult>;
   reopenClosedMonth: (monthKey: string) => Promise<void>;
@@ -396,9 +403,21 @@ export function applyConceptLinkageUpdates(
   }
 
   if (updates.persistMonthly !== undefined) {
-    next.recurrence = updates.persistMonthly
-      ? { kind: 'monthly' }
-      : { kind: 'specific_months', months: [getMonthNumberFromMonthKey(monthKey)] };
+    const monthNumber = getMonthNumberFromMonthKey(monthKey);
+    if (updates.persistMonthly) {
+      next.recurrence = { kind: 'monthly' };
+    } else if (concept.recurrence.kind === 'specific_months') {
+      // A concept of specific months keeps them: saving one of its movements must not drop the
+      // other months (an annual payment in June and December).
+      next.recurrence = concept.recurrence.months.includes(monthNumber)
+        ? concept.recurrence
+        : {
+            kind: 'specific_months',
+            months: [...concept.recurrence.months, monthNumber].sort((a, b) => a - b),
+          };
+    } else {
+      next.recurrence = { kind: 'specific_months', months: [monthNumber] };
+    }
   }
 
   return next;

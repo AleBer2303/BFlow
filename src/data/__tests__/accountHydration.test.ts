@@ -315,6 +315,17 @@ describe('accountHydration (Fase 4, CC-01; ADR 0037)', () => {
       );
     });
 
+    it('plans an open month with the cards of the month before (ADR 0045 §2.8)', () => {
+      const { sample } = closeSampleMonth();
+      const target = sample.entries.find((e) => e.type === 'expense' && !e.accountId)!;
+      const linked = sample.entries.map((e) =>
+        e.id === target.id ? { ...e, accountId: 'acc_visa', accountRole: 'purchase' as const } : e
+      );
+      const { entriesByMonth } = withPlannedOpenMonths(linked, ['2026-10', '2026-11'], {}, sample.concepts);
+      const planned = entriesByMonth.get('2026-11')?.find((e) => e.conceptId === target.conceptId);
+      expect(planned).toMatchObject({ accountId: 'acc_visa', accountRole: 'purchase' });
+    });
+
     it('opens each month with what the previous one left and synthesizes missing payments', () => {
       const { sample } = closeSampleMonth();
       const planned = withPlannedOpenMonths(sample.entries, ['2026-10', '2026-11'], {}, sample.concepts);

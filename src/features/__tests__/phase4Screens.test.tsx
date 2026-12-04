@@ -82,6 +82,10 @@ describe('Phase 4: Liquid Glass Workspace Tabs & 12 Functional Screens (RNTL)', 
     fireEvent.press(screen.getByTestId('checklist-workspace-item-2026-10_exp_gym'));
     expect(screen.getByText('Gimnasio Black')).toBeTruthy();
     fireEvent.press(screen.getByTestId('delete-entry-2026-10_exp_gym'));
+    // ADR 0045: a monthly movement asks how far the deletion goes before deleting anything.
+    expect(screen.getByTestId('delete-scope-card')).toBeTruthy();
+    expect(screen.getByText('Gimnasio Black')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('delete-scope-month'));
     expect(screen.queryByText('Gimnasio Black')).toBeNull();
     fireEvent.press(screen.getByTestId('expenses-delete-action-button')); // toggle off delete mode
 

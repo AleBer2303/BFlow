@@ -87,9 +87,9 @@ export const ChecklistTab = React.memo(function ChecklistTab(): React.JSX.Elemen
     [actions]
   );
   const handleDeleteEntry = useCallback<NonNullable<Props['onDeleteEntry']>>(
-    (entryId) => {
+    (entryId, scope) => {
       hapticService.trigger('warning');
-      void actions.deleteEntryById(entryId);
+      void actions.deleteEntryById(entryId, scope ? { scope } : undefined);
     },
     [actions]
   );

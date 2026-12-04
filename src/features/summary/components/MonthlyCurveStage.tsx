@@ -29,7 +29,6 @@ import type {
 import { resolveCurveStop, type CurveStop } from '../scene/curveGeometry';
 import { MonthlyCurveScene } from '../scene/monthlyCurveScene';
 import { toScenePalette } from '../scene/scenePalette';
-import { CurveFrameProbe } from './curveFrameProbe';
 import { useCurveScrubResponder } from './useCurveScrubResponder';
 
 export interface MonthlyCurveStageProps {
@@ -69,11 +68,6 @@ function isForeground(state: AppStateStatus | string | null | undefined): boolea
   return state !== 'background' && state !== 'inactive';
 }
 
-/** Development only: one line per animation run in the Metro terminal (see curveFrameProbe). */
-function reportFrameRun(message: string): void {
-  console.info(message);
-}
-
 /** The user always gets the vector curve; developers also need to know why it appeared. */
 function reportStageFailure(error: unknown): void {
   if (__DEV__) {
@@ -106,23 +100,7 @@ export default function MonthlyCurveStage({
     hasContextRef.current = true;
     try {
       sceneRef.current?.dispose();
-      const probe = __DEV__ && Platform.OS !== 'web' ? new CurveFrameProbe(reportFrameRun) : null;
-      let scene: MonthlyCurveScene | null = null;
-      const requestFrame = probe
-        ? (callback: (timestamp: number) => void) =>
-            requestAnimationFrame((timestamp) => {
-              probe.record(timestamp);
-              callback(timestamp);
-              if (scene?.isIdle()) {
-                probe.finish(
-                  `Reducir movimiento: ${latestRef.current.reducedMotion ? 'sí' : 'no'}; ` +
-                    `AppState: ${String(AppState.currentState)}.`
-                );
-              }
-            })
-        : undefined;
-      scene = new MonthlyCurveScene({
-        requestFrame,
+      const scene = new MonthlyCurveScene({
         gl,
         bufferWidth: gl.drawingBufferWidth,
         bufferHeight: gl.drawingBufferHeight,

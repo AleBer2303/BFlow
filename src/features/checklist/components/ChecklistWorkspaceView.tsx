@@ -40,8 +40,10 @@ import {
   useAmountPrivacy,
   useBFlowTheme,
   usePrimaryActionLook,
+  usePageScroll,
 } from '../../../design-system';
 import {
+  conceptRepeatsAfterMonth,
   formatFinancialAccountLabel,
   type AccountMovementRole,
   type Concept,
@@ -57,8 +59,10 @@ import {
 import type {
   CreateCustomConceptInput,
   EditEntryUpdates,
+  EntryDeleteScope,
 } from '../../budget/store/useBudgetStore';
 import { ChecklistAddMovementForm } from './ChecklistAddMovementForm';
+import { ChecklistDeleteScopeCard } from './ChecklistDeleteScopeCard';
 import { ChecklistEditEntryForm } from './ChecklistEditEntryForm';
 
 const NO_DEBTS: readonly Debt[] = [];
@@ -99,7 +103,8 @@ export interface ChecklistWorkspaceViewProps {
   ) => void;
   onDeleteConcept?: (conceptId: string) => void;
   onEditEntry?: (entryId: string, updates: EditEntryUpdates) => void;
-  onDeleteEntry?: (entryId: string) => void;
+  /** `scope` comes from the "Solo este mes" / "Este y los siguientes" choice (ADR 0045). */
+  onDeleteEntry?: (entryId: string, scope?: EntryDeleteScope) => void;
   onRemoveRepeatableEntry: (entryId: string) => void;
 }
 
@@ -713,6 +718,7 @@ const ChecklistSectionsGrid = React.memo(function ChecklistSectionsGrid({
 type ActiveChecklistForm =
   | { kind: 'add'; key: number }
   | { kind: 'edit'; entryId: string; key: number }
+  | { kind: 'delete-scope'; entryId: string; key: number }
   | null;
 
 type ChecklistSectionMode =
@@ -737,8 +743,9 @@ export function ChecklistWorkspaceView({
   onDeleteEntry,
   onRemoveRepeatableEntry,
 }: ChecklistWorkspaceViewProps): React.JSX.Element {
-  const { colors, spacing, radius, typography } = useBFlowTheme();
+  const { colors, spacing, radius, typography, reducedMotion } = useBFlowTheme();
   const primaryAction = usePrimaryActionLook();
+  const { scrollToTop } = usePageScroll();
   const [filterMode, setFilterMode] = useState<ChecklistFilterMode>('all');
 
   // Single mutually-exclusive section mode across Ingresos and Gastos (at most one active).
@@ -754,6 +761,20 @@ export function ChecklistWorkspaceView({
 
   const isAddModalOpen = activeForm?.kind === 'add';
   const editingEntryId = activeForm?.kind === 'edit' ? activeForm.entryId : null;
+  const deletingEntryId = activeForm?.kind === 'delete-scope' ? activeForm.entryId : null;
+
+  // The delete question and the edit form open at the top of the tab, while the row that
+  // opened them may be far below: the page glides back to its start, so they are never off
+  // screen and the tab header shows above them.
+  // `RevealDown` mounts the card a render after it opens, so the page moves once the card has
+  // been laid out (its `onLayout`), once per opening.
+  const revealedFormKey = activeForm?.kind === 'add' ? null : (activeForm?.key ?? null);
+  const lastRevealedKeyRef = useRef<number | null>(null);
+  const revealOpenedForm = useCallback(() => {
+    if (revealedFormKey === null || lastRevealedKeyRef.current === revealedFormKey) return;
+    lastRevealedKeyRef.current = revealedFormKey;
+    scrollToTop({ animated: !reducedMotion });
+  }, [revealedFormKey, reducedMotion, scrollToTop]);
 
   const handleResetTransientState = useCallback(() => {
     setActiveForm(null);
@@ -815,18 +836,38 @@ export function ChecklistWorkspaceView({
     setActiveForm({ kind: 'edit', entryId: entry.id, key: formKeyRef.current });
   }, []);
 
-  const handleDeleteEntry = useCallback(
-    (entry: MonthEntry) => {
+  const deleteEntryNow = useCallback(
+    (entry: MonthEntry, scope?: EntryDeleteScope) => {
       if (onDeleteEntry) {
-        onDeleteEntry(entry.id);
+        onDeleteEntry(entry.id, scope);
       } else {
         onRemoveRepeatableEntry(entry.id);
       }
       setActiveForm((prev) =>
-        prev?.kind === 'edit' && prev.entryId === entry.id ? null : prev
+        prev && prev.kind !== 'add' && prev.entryId === entry.id ? null : prev
       );
     },
     [onDeleteEntry, onRemoveRepeatableEntry]
+  );
+
+  const handleDeleteEntry = useCallback(
+    (entry: MonthEntry) => {
+      const concept = conceptById.get(entry.conceptId);
+      // ADR 0045: a movement that comes back in later months asks how far the deletion goes.
+      if (onDeleteEntry && concept && conceptRepeatsAfterMonth(concept, entry.monthKey)) {
+        hapticService.light();
+        formKeyRef.current += 1;
+        setActiveForm({ kind: 'delete-scope', entryId: entry.id, key: formKeyRef.current });
+        return;
+      }
+      deleteEntryNow(entry);
+    },
+    [conceptById, deleteEntryNow, onDeleteEntry]
+  );
+
+  const activeDeletingEntry = useMemo(
+    () => (deletingEntryId ? monthEntries.find((e) => e.id === deletingEntryId) ?? null : null),
+    [deletingEntryId, monthEntries]
   );
 
   const toggleSectionMode = useCallback(
@@ -983,18 +1024,40 @@ export function ChecklistWorkspaceView({
         </GlassSurface>
       </ScrollDepthHero>
 
+      {/* ADR 0045: how far the deletion of a recurring movement goes */}
+      <RevealDown visible={Boolean(deletingEntryId)}>
+        <View
+          collapsable={false}
+          onLayout={revealOpenedForm}
+          testID="delete-scope-slot"
+        >
+          <ChecklistDeleteScopeCard
+            key={activeForm?.kind === 'delete-scope' ? activeForm.key : 'delete-scope-idle'}
+            entry={activeDeletingEntry}
+            onChoose={deleteEntryNow}
+            onCancel={handleCloseActiveForm}
+          />
+        </View>
+      </RevealDown>
+
       {/* Edit Existing Item Sheet */}
       <RevealDown visible={Boolean(editingEntryId)}>
-        <ChecklistEditEntryForm
-          key={activeForm?.kind === 'edit' ? activeForm.key : 'edit-idle'}
-          entry={activeEditingEntry}
-          concept={activeEditingEntry ? conceptById.get(activeEditingEntry.conceptId) : undefined}
-          debts={debts}
-          savingsBuckets={savingsBuckets}
-          financialAccounts={financialAccounts}
-          onEditEntry={onEditEntry}
-          onClose={handleCloseActiveForm}
-        />
+        <View
+          collapsable={false}
+          onLayout={revealOpenedForm}
+          testID="edit-entry-slot"
+        >
+          <ChecklistEditEntryForm
+            key={activeForm?.kind === 'edit' ? activeForm.key : 'edit-idle'}
+            entry={activeEditingEntry}
+            concept={activeEditingEntry ? conceptById.get(activeEditingEntry.conceptId) : undefined}
+            debts={debts}
+            savingsBuckets={savingsBuckets}
+            financialAccounts={financialAccounts}
+            onEditEntry={onEditEntry}
+            onClose={handleCloseActiveForm}
+          />
+        </View>
       </RevealDown>
 
       {/* Screen 04: Liquid Glass Add Movement Form (Clean & Direct, NO repeated items list) */}

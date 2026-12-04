@@ -423,7 +423,12 @@ export function withPlannedOpenMonths(
   const entriesByMonth = groupByMonthKey(allEntries);
   for (const mk of availableMonths) {
     if (closedSnapshots[mk] || concepts.length === 0 || entriesByMonth.has(mk)) continue;
-    const plannedEntries = ensureMonthPlan(mk, concepts, []);
+    const plannedEntries = ensureMonthPlan(
+      mk,
+      concepts,
+      [],
+      entriesByMonth.get(addMonthsToMonthKey(mk, -1)) ?? []
+    );
     allEntries.push(...plannedEntries);
     if (plannedEntries.length > 0) {
       entriesByMonth.set(mk, [...plannedEntries]);

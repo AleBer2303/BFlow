@@ -9,10 +9,12 @@
  * - `calculateChecklistProgress`: counts only non-repeatable concepts.
  */
 
-import { assertValidMonthKey, toBogotaIsoDate } from '../date/monthKey';
+import { addMonthsToMonthKey, assertValidMonthKey, toBogotaIsoDate } from '../date/monthKey';
 import {
+  AccountMovementRole,
   ChecklistProgress,
   Concept,
+  ConceptGroup,
   ConceptType,
   MonthEntry,
   MonthNumber,
@@ -38,6 +40,10 @@ export function isConceptActiveInMonth(concept: Concept, monthKey: string): bool
   if (concept.archived) {
     return false;
   }
+  // ADR 0045: "Este y los siguientes" stops the concept from this month on.
+  if (concept.inactiveFromMonthKey !== undefined && monthKey >= concept.inactiveFromMonthKey) {
+    return false;
+  }
   if (concept.recurrence.kind === 'monthly') {
     return true;
   }
@@ -50,13 +56,22 @@ export function isConceptActiveInMonth(concept: Concept, monthKey: string): bool
  * whose `recurrence` includes `monthKey` and where `allowMultiplePerMonth === false`.
  * Also deduplicates concurrent/offline entries sharing the same deterministic ID
  * (keeping `completed` status if one replica was already completed).
+ * A planned movement starts with the card or account of the same concept in
+ * `previousMonthEntries` (the month before); without one there, with the concept's default.
  */
 export function ensureMonthPlan(
   monthKey: string,
   concepts: readonly Concept[],
-  existingEntries: readonly MonthEntry[]
+  existingEntries: readonly MonthEntry[],
+  previousMonthEntries: readonly MonthEntry[] = []
 ): MonthEntry[] {
   assertValidMonthKey(monthKey);
+
+  // ADR 0045 §2.8: a planned movement starts with the card its concept had in the previous month.
+  const previousLinkByConcept = new Map<string, Pick<MonthEntry, 'accountId' | 'accountRole'>>();
+  for (const entry of previousMonthEntries) {
+    previousLinkByConcept.set(entry.conceptId, entryAccountLink(entry));
+  }
 
   // Deduplicate existing entries by ID (if offline sync produced duplicates, completed wins)
   const byId = new Map<string, MonthEntry>();
@@ -76,6 +91,10 @@ export function ensureMonthPlan(
     if (!isConceptActiveInMonth(concept, monthKey)) {
       continue;
     }
+    // ADR 0045 §2.9: deleted from this month only ("Solo de <mes>"); planning again keeps it out.
+    if (isConceptSkippedInMonth(concept, monthKey)) {
+      continue;
+    }
 
     const deterministicId = getDeterministicEntryId(monthKey, concept.id);
     const hasEntryForConceptInMonth = Array.from(byId.values()).some(
@@ -93,11 +112,206 @@ export function ensureMonthPlan(
         plannedAmount: assertSafeMoneyInteger(concept.defaultAmount, 'defaultAmount'),
         actualAmount: assertSafeMoneyInteger(concept.defaultAmount, 'defaultAmount'),
         status: 'pending',
+        ...(previousLinkByConcept.get(concept.id) ?? conceptAccountLink(concept)),
       });
     }
   }
 
   return Array.from(byId.values());
+}
+
+/**
+ * Whether the movement of `concept` in `monthKey` comes back in later months (ADR 0045): then
+ * deleting it asks between "Solo este mes" and "Este y los siguientes". A concept of a single
+ * specific month counts as a one-off.
+ */
+export function conceptRepeatsAfterMonth(concept: Concept, monthKey: string): boolean {
+  assertValidMonthKey(monthKey);
+  if (concept.archived || concept.allowMultiplePerMonth) return false;
+  const nextMonthKey = addMonthsToMonthKey(monthKey, 1);
+  if (concept.inactiveFromMonthKey !== undefined && concept.inactiveFromMonthKey <= nextMonthKey) {
+    return false;
+  }
+  return concept.recurrence.kind === 'monthly' || concept.recurrence.months.length > 1;
+}
+
+/** Most months a concept remembers as deleted "Solo de <mes>"; the oldest are forgotten. */
+export const MAX_SKIPPED_MONTH_KEYS = 36;
+
+/** Whether the movement of `concept` was deleted from `monthKey` only (ADR 0045 §2.9). */
+export function isConceptSkippedInMonth(concept: Concept, monthKey: string): boolean {
+  return concept.skippedMonthKeys?.includes(monthKey) ?? false;
+}
+
+/**
+ * The concept after deleting its movement from `monthKey` only (ADR 0045 §2.9). Returns the same
+ * object when nothing changes: a concept that would not plan that month anyway (multi per month,
+ * archived, stopped or outside its recurrence), or one that already skips it. Keeps the
+ * `MAX_SKIPPED_MONTH_KEYS` most recent months.
+ */
+export function withSkippedMonth(concept: Concept, monthKey: string): Concept {
+  assertValidMonthKey(monthKey);
+  if (concept.allowMultiplePerMonth || !isConceptActiveInMonth(concept, monthKey)) return concept;
+  if (isConceptSkippedInMonth(concept, monthKey)) return concept;
+  const skippedMonthKeys = [...(concept.skippedMonthKeys ?? []), monthKey]
+    .sort()
+    .slice(-MAX_SKIPPED_MONTH_KEYS);
+  return { ...concept, skippedMonthKeys };
+}
+
+/** The concept after registering its movement again in a skipped month: it plans it again. */
+export function withoutSkippedMonth(concept: Concept, monthKey: string): Concept {
+  if (!isConceptSkippedInMonth(concept, monthKey)) return concept;
+  const remaining = (concept.skippedMonthKeys ?? []).filter((m) => m !== monthKey);
+  const next: Concept = { ...concept };
+  if (remaining.length > 0) next.skippedMonthKeys = remaining;
+  else delete next.skippedMonthKeys;
+  return next;
+}
+
+/** The card or account of a movement, without empty fields. */
+function entryAccountLink(entry: MonthEntry): Pick<MonthEntry, 'accountId' | 'accountRole'> {
+  if (!entry.accountId) return {};
+  return {
+    accountId: entry.accountId,
+    ...(entry.accountRole ? { accountRole: entry.accountRole } : {}),
+  };
+}
+
+/** The card or account a new movement of `concept` starts with (ADR 0045). */
+function conceptAccountLink(
+  concept: Concept
+): Pick<MonthEntry, 'accountId' | 'accountRole'> {
+  if (!concept.defaultAccountId) return {};
+  return {
+    accountId: concept.defaultAccountId,
+    ...(concept.defaultAccountRole ? { accountRole: concept.defaultAccountRole } : {}),
+  };
+}
+
+/**
+ * The defaults a concept keeps from the movement just saved (ADR 0045): its card or account,
+ * so the months planned later start with it. Without a link, the defaults are removed.
+ */
+export function withConceptAccountDefaults(
+  concept: Concept,
+  entry: Pick<MonthEntry, 'accountId' | 'accountRole'>
+): Concept {
+  const {
+    defaultAccountId: _previousId,
+    defaultAccountRole: _previousRole,
+    ...rest
+  } = concept;
+  if (!entry.accountId) return rest;
+  return {
+    ...rest,
+    defaultAccountId: entry.accountId,
+    ...(entry.accountRole ? { defaultAccountRole: entry.accountRole } : {}),
+  };
+}
+
+/** What changed in a movement of a recurring concept, to carry to the next months (ADR 0045). */
+export interface RecurringEntryChanges {
+  conceptName?: string;
+  group?: ConceptGroup;
+  /** New planned amount of the pending movements. */
+  amount?: number;
+  /** Present when the card or account changed; an empty object removes the link. */
+  accountLink?: { accountId?: string; accountRole?: AccountMovementRole };
+}
+
+export interface PropagateConceptChangeInput {
+  entries: readonly MonthEntry[];
+  /** The concept as it is after the change. */
+  concept: Concept;
+  /** The concept before the change: a movement is removed only if the change stopped its month. */
+  previousConcept: Concept;
+  /** First month the change reaches (inclusive). */
+  fromMonthKey: string;
+  /** Months that already exist and are open: closed months and their history never change. */
+  openMonthKeys: readonly string[];
+  changes: RecurringEntryChanges;
+}
+
+export interface PropagateConceptChangeResult {
+  entries: MonthEntry[];
+  /** Pending movements rewritten with the change. */
+  updatedEntries: MonthEntry[];
+  /** Pending movements removed because the concept no longer applies in their month. */
+  removedEntries: MonthEntry[];
+}
+
+/**
+ * Carries a change of a recurring concept to the movements that the next open months already
+ * have (ADR 0045). Only pending movements change: a paid or received movement is history.
+ * A pending movement is removed when the change stops the concept in its month ("Este y los
+ * siguientes", or "Mantener cada mes" turned off); one that was already outside its recurrence
+ * (a bonus kept pending) is left alone. A month without the movement stays without
+ * it: it may have been deleted on purpose ("Solo este mes").
+ */
+export function propagateConceptChangeToLaterMonths(
+  input: PropagateConceptChangeInput
+): PropagateConceptChangeResult {
+  assertValidMonthKey(input.fromMonthKey);
+  const { concept, previousConcept, changes } = input;
+  const openMonths = new Set(input.openMonthKeys);
+  const updatedEntries: MonthEntry[] = [];
+  const removedEntries: MonthEntry[] = [];
+  const nextEntries: MonthEntry[] = [];
+
+  for (const entry of input.entries) {
+    const reached =
+      entry.conceptId === concept.id &&
+      entry.status === 'pending' &&
+      entry.monthKey >= input.fromMonthKey &&
+      openMonths.has(entry.monthKey);
+    if (!reached) {
+      nextEntries.push(entry);
+      continue;
+    }
+    const stoppedByChange =
+      !concept.allowMultiplePerMonth &&
+      isConceptActiveInMonth(previousConcept, entry.monthKey) &&
+      !isConceptActiveInMonth(concept, entry.monthKey);
+    if (stoppedByChange) {
+      removedEntries.push(entry);
+      continue;
+    }
+    const updated = applyRecurringEntryChanges(entry, changes);
+    if (updated !== entry) updatedEntries.push(updated);
+    nextEntries.push(updated);
+  }
+
+  return { entries: nextEntries, updatedEntries, removedEntries };
+}
+
+function applyRecurringEntryChanges(entry: MonthEntry, changes: RecurringEntryChanges): MonthEntry {
+  let next: MonthEntry = entry;
+  if (changes.conceptName !== undefined && changes.conceptName !== entry.conceptName) {
+    next = { ...next, conceptName: changes.conceptName };
+  }
+  if (changes.group !== undefined && changes.group !== entry.group) {
+    next = { ...next, group: changes.group };
+  }
+  if (
+    changes.amount !== undefined &&
+    (changes.amount !== entry.plannedAmount || changes.amount !== entry.actualAmount)
+  ) {
+    const amount = assertSafeMoneyInteger(changes.amount, 'amount');
+    next = { ...next, plannedAmount: amount, actualAmount: amount };
+  }
+  if (changes.accountLink) {
+    const { accountId, accountRole } = changes.accountLink;
+    if (accountId !== entry.accountId || accountRole !== entry.accountRole) {
+      const { accountId: _id, accountRole: _role, ...rest } = next;
+      next = {
+        ...rest,
+        ...(accountId ? { accountId } : {}),
+        ...(accountId && accountRole ? { accountRole } : {}),
+      };
+    }
+  }
+  return next;
 }
 
 /**

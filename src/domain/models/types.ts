@@ -37,6 +37,23 @@ export interface Concept {
   defaultTargetDebtId?: string;
   savingsContribution?: SavingsContributionRule;
   provisionCategoryKey?: string;
+  /**
+   * Card or bank account the movements of this concept go through by default (ADR 0045): the
+   * months planned from the concept start with it. Saved from the last edit of a movement.
+   */
+  defaultAccountId?: string;
+  /** Role that goes with `defaultAccountId` (only for an expense on a credit card). */
+  defaultAccountRole?: AccountMovementRole;
+  /**
+   * First month in which the concept no longer applies (ADR 0045, "Este y los siguientes"):
+   * from this month on it plans no movements and is not offered when adding one.
+   */
+  inactiveFromMonthKey?: string;
+  /**
+   * Months whose movement was deleted only from that month (ADR 0045 §2.9, "Solo de <mes>"):
+   * planning that month again (after deleting and re-closing it) does not bring it back.
+   */
+  skippedMonthKeys?: string[];
   archived: boolean;
   order: number;
 }

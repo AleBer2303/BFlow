@@ -443,6 +443,7 @@ describe('Phase 4 Part A: Firestore Read Counts & Sequential Cascade Elimination
         'reopenMonthInCloud',
         'deleteMonthInCloud',
         'saveConcept',
+        'saveConceptAndLaterEntries',
         'deleteConcept',
         'saveDebt',
         'deleteDebt',

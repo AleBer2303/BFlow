@@ -53,12 +53,24 @@ describe('BUG-01 · borrar un movimiento sin red', () => {
     jest
       .spyOn(FirestoreBudgetRepository.prototype, 'deleteEntryCompletely')
       .mockRejectedValueOnce(offlineError());
+    jest
+      .spyOn(FirestoreBudgetRepository.prototype, 'saveConceptAndLaterEntries')
+      .mockRejectedValueOnce(offlineError());
 
     await useBudgetStore.getState().deleteEntryById(entry.id);
 
     expect(useBudgetStore.getState().entries.some((e) => e.id === entry.id)).toBe(false);
     const queue = loadOfflineWriteQueue(testUser.uid);
-    expect(queue.map((op) => op.type)).toEqual(['delete_entry_completely']);
+    // ADR 0045 §2.9: after the deletion, the concept remembers the month so it is not planned again.
+    expect(queue.map((op) => op.type)).toEqual([
+      'delete_entry_completely',
+      'save_concept_and_later_entries',
+    ]);
+    expect(queue[1]?.payload).toMatchObject({
+      concept: { id: entry.conceptId, skippedMonthKeys: [entry.monthKey] },
+      savedEntries: [],
+      deletedEntryIds: [],
+    });
 
     const completely = jest
       .spyOn(FirestoreBudgetRepository.prototype, 'deleteEntryCompletely')
@@ -66,12 +78,22 @@ describe('BUG-01 · borrar un movimiento sin red', () => {
     const reset = jest
       .spyOn(FirestoreBudgetRepository.prototype, 'deleteOrResetEntry')
       .mockResolvedValue();
+    const saveConcept = jest
+      .spyOn(FirestoreBudgetRepository.prototype, 'saveConceptAndLaterEntries')
+      .mockResolvedValue();
     const repo = Object.create(FirestoreBudgetRepository.prototype) as FirestoreBudgetRepository;
 
     await drainOfflineWriteQueue(testUser.uid, repo);
 
     expect(completely).toHaveBeenCalledWith(testUser.uid, entry.id);
     expect(reset).not.toHaveBeenCalled();
+    // The spy also counts the call that failed offline; the drain sends it again.
+    expect(saveConcept).toHaveBeenLastCalledWith(
+      testUser.uid,
+      expect.objectContaining({ id: entry.conceptId, skippedMonthKeys: [entry.monthKey] }),
+      [],
+      []
+    );
   });
 
   it('restablecer un movimiento sigue usando delete_or_reset_entry', async () => {
@@ -99,6 +121,9 @@ describe('BUG-02 · editar y luego borrar sin red', () => {
     jest
       .spyOn(FirestoreBudgetRepository.prototype, 'deleteEntryCompletely')
       .mockRejectedValue(offlineError());
+    jest
+      .spyOn(FirestoreBudgetRepository.prototype, 'saveConceptAndLaterEntries')
+      .mockRejectedValue(offlineError());
 
     await useBudgetStore.getState().editEntry(entry.id, {
       conceptName: entry.conceptName,
@@ -108,7 +133,11 @@ describe('BUG-02 · editar y luego borrar sin red', () => {
 
     const queue = loadOfflineWriteQueue(testUser.uid);
     const entryOps = queue.filter((op) => op.type !== 'save_concept');
-    expect(entryOps.map((op) => op.type)).toEqual(['delete_entry_completely']);
+    // The month the concept skips from now on (ADR 0045 §2.9) goes after the deletion.
+    expect(entryOps.map((op) => op.type)).toEqual([
+      'delete_entry_completely',
+      'save_concept_and_later_entries',
+    ]);
     // La edición también guardaba el concepto: se conserva aparte para no perder el cambio.
     expect(queue.filter((op) => op.type === 'save_concept')).toHaveLength(1);
     expect(useBudgetStore.getState().pendingOfflineWritesCount).toBe(queue.length);

@@ -26,6 +26,10 @@ rules_version = '2';
 //      - updatedAt: timestamp | string | null (optional, <= 64 chars)
 //
 // 2. Collection: /users/{uid}/concepts/{conceptId}
+//    ADR 0045: defaultAccountId / defaultAccountRole (tarjeta o cuenta con que se planean los
+//    meses siguientes) e inactiveFromMonthKey (YYYY-MM, desde ese mes ya no se repite).
+//    §2.9: skippedMonthKeys (lista de hasta 36 meses YYYY-MM de los que se eliminó solo ese
+//    mes). Las reglas revisan el tipo y el tamaño; el formato de cada mes lo valida Zod.
 // 3. Collection: /users/{uid}/entries/{entryId}
 // 4. Collection: /users/{uid}/debts/{debtId}
 // 5. Collection: /users/{uid}/debtPayments/{paymentId}
@@ -245,6 +249,11 @@ service cloud.firestore {
           'provisionCategoryKey',
           // Legacy name (ADR 0037): still in documents a load has not rewritten yet.
           'idealMotoCategoryKey',
+          // ADR 0045: default card or account, and the month the concept stops.
+          'defaultAccountId',
+          'defaultAccountRole',
+          'inactiveFromMonthKey',
+          'skippedMonthKeys',
           'archived',
           'order',
           'updatedAt'
@@ -268,6 +277,11 @@ service cloud.firestore {
         isValidSavingsContribution(data) &&
         isOptionalString(data, 'provisionCategoryKey', 64) &&
         isOptionalString(data, 'idealMotoCategoryKey', 64) &&
+        isOptionalString(data, 'defaultAccountId', 120) &&
+        (!('defaultAccountRole' in data) || data.defaultAccountRole in ['purchase', 'payment']) &&
+        (!('inactiveFromMonthKey' in data) || isValidMonthKey(data.inactiveFromMonthKey)) &&
+        (!('skippedMonthKeys' in data) ||
+          (data.skippedMonthKeys is list && data.skippedMonthKeys.size() <= 36)) &&
         isValidUpdatedAt(data);
     }
 
@@ -540,15 +554,17 @@ service cloud.firestore {
         isValidUpdatedAt(data);
     }
 
+    // Month snapshots (monthSnapshots/{YYYY-MM}). A snapshot write and the users/{uid} write of
+    // the same batch share Firestore's limit of 1,000 evaluated expressions per request: the
+    // detailed range checks of SEC-09 went over it and rejected every month close (ADR 0045 §2.7).
+    // So these validators check the shape (exact keys, month, types) and leave the ranges to
+    // monthSnapshotSchema (Zod) in the client, which already validates before writing.
     function isValidSnapshotGroupTotals(group) {
       return group is map &&
         group.keys().hasOnly(['planned', 'paid', 'pending']) &&
         group.planned is int &&
-        group.planned >= 0 &&
         group.paid is int &&
-        group.paid >= 0 &&
-        group.pending is int &&
-        group.pending >= 0;
+        group.pending is int;
     }
 
     function isValidSnapshotByGroup(byGroup) {
@@ -575,31 +591,15 @@ service cloud.firestore {
         ]) &&
         budget.monthKey == expectedMonthKey &&
         budget.plannedIncome is int &&
-        budget.plannedIncome >= 0 &&
-        budget.plannedIncome <= 9007199254740991 &&
         budget.receivedIncome is int &&
-        budget.receivedIncome >= 0 &&
-        budget.receivedIncome <= 9007199254740991 &&
         budget.pendingIncome is int &&
-        budget.pendingIncome >= 0 &&
-        budget.pendingIncome <= 9007199254740991 &&
-        isValidSnapshotByGroup(budget.incomeByGroup) &&
         budget.plannedExpenses is int &&
-        budget.plannedExpenses >= 0 &&
-        budget.plannedExpenses <= 9007199254740991 &&
         budget.paidExpenses is int &&
-        budget.paidExpenses >= 0 &&
-        budget.paidExpenses <= 9007199254740991 &&
         budget.pendingExpenses is int &&
-        budget.pendingExpenses >= 0 &&
-        budget.pendingExpenses <= 9007199254740991 &&
-        isValidSnapshotByGroup(budget.expensesByGroup) &&
         budget.netCashFlow is int &&
-        budget.netCashFlow >= -9007199254740991 &&
-        budget.netCashFlow <= 9007199254740991 &&
         budget.projectedNetFlow is int &&
-        budget.projectedNetFlow >= -9007199254740991 &&
-        budget.projectedNetFlow <= 9007199254740991;
+        isValidSnapshotByGroup(budget.incomeByGroup) &&
+        isValidSnapshotByGroup(budget.expensesByGroup);
     }
 
     function isValidSnapshotChecklist(checklist, expectedMonthKey) {
@@ -615,20 +615,8 @@ service cloud.firestore {
         ]) &&
         checklist.monthKey == expectedMonthKey &&
         checklist.completedCount is int &&
-        checklist.completedCount >= 0 &&
-        checklist.completedCount <= 10000 &&
         checklist.totalTrackableCount is int &&
-        checklist.totalTrackableCount >= 0 &&
-        checklist.totalTrackableCount <= 10000 &&
         checklist.pendingCount is int &&
-        checklist.pendingCount >= 0 &&
-        checklist.pendingCount <= 10000 &&
-        checklist.completionRatio is number &&
-        checklist.completionRatio >= 0 &&
-        checklist.completionRatio <= 1 &&
-        checklist.completionPercentage is number &&
-        checklist.completionPercentage >= 0 &&
-        checklist.completionPercentage <= 100 &&
         checklist.isMonthComplete is bool;
     }
 
@@ -648,44 +636,13 @@ service cloud.firestore {
           'monthlyInstallment'
         ]) &&
         item.debtId is string &&
-        item.debtId.size() >= 1 &&
-        item.debtId.size() <= 120 &&
         item.name is string &&
-        item.name.size() >= 1 &&
-        item.name.size() <= 120 &&
-        item.openingBalance is int &&
-        item.openingBalance >= 0 &&
-        item.openingBalance <= 9999999999999 &&
-        item.paidPrincipal is int &&
-        item.paidPrincipal >= 0 &&
-        item.paidPrincipal <= 9999999999999 &&
-        item.closingBalance is int &&
-        item.closingBalance >= 0 &&
-        item.closingBalance <= 9999999999999;
+        item.closingBalance is int;
     }
 
-    // Bounded to [0] alongside size() <= 50 to stay under the 1,000-expression limit.
+    // Only the first item is checked, alongside size() <= 50 (the expression limit again).
     function isValidSnapshotClosingDebts(debts) {
       return debts.size() <= 0 || isValidSnapshotClosingDebt(debts[0]);
-    }
-
-    function isValidSnapshotSavingsBucket(item) {
-      return item is map &&
-        item.keys().hasOnly(['id', 'name', 'closingBalance']) &&
-        item.id is string &&
-        item.id.size() >= 1 &&
-        item.id.size() <= 120 &&
-        item.name is string &&
-        item.name.size() >= 1 &&
-        item.name.size() <= 120 &&
-        item.closingBalance is int &&
-        item.closingBalance >= -9007199254740991 &&
-        item.closingBalance <= 9007199254740991;
-    }
-
-    // Bounded to [0] alongside size() <= 50 to stay under the 1,000-expression limit.
-    function isValidSnapshotSavingsBuckets(buckets) {
-      return buckets.size() <= 0 || isValidSnapshotSavingsBucket(buckets[0]);
     }
 
     function isValidSnapshotClosingSavings(closingSavings) {
@@ -696,20 +653,10 @@ service cloud.firestore {
           'totalClosingSavings',
           'buckets'
         ]) &&
-        closingSavings.reserveClosingBalance is int &&
-        closingSavings.reserveClosingBalance >= -9007199254740991 &&
-        closingSavings.reserveClosingBalance <= 9007199254740991 &&
-        closingSavings.savingsClosingBalance is int &&
-        closingSavings.savingsClosingBalance >= -9007199254740991 &&
-        closingSavings.savingsClosingBalance <= 9007199254740991 &&
         closingSavings.totalClosingSavings is int &&
-        closingSavings.totalClosingSavings >= -9007199254740991 &&
-        closingSavings.totalClosingSavings <= 9007199254740991 &&
         (!('buckets' in closingSavings) ||
           closingSavings.buckets == null ||
-          (closingSavings.buckets is list &&
-            closingSavings.buckets.size() <= 50 &&
-            isValidSnapshotSavingsBuckets(closingSavings.buckets)));
+          (closingSavings.buckets is list && closingSavings.buckets.size() <= 50));
     }
 
     function isValidMonthSnapshot(data, snapshotId) {
@@ -731,7 +678,7 @@ service cloud.firestore {
         data.closingDebts is list &&
         data.closingDebts.size() <= 50 &&
         isValidSnapshotClosingDebts(data.closingDebts) &&
-        isNonNegativeTotalInt(data.totalClosingDebt) &&
+        data.totalClosingDebt is int &&
         isValidSnapshotClosingSavings(data.closingSavings) &&
         isValidUpdatedAt(data);
     }

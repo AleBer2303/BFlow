@@ -440,6 +440,21 @@ export class InMemoryBudgetRepository implements BudgetRepository {
     this.concepts.set(concept.id, { ...concept });
   }
 
+  async saveConceptAndLaterEntries(
+    _uid: string,
+    concept: Concept,
+    savedEntries: readonly MonthEntry[],
+    deletedEntryIds: readonly string[]
+  ): Promise<void> {
+    this.concepts.set(concept.id, { ...concept });
+    for (const entry of savedEntries) {
+      this.entries.set(entry.id, { ...entry });
+    }
+    for (const entryId of deletedEntryIds) {
+      await this.deleteEntryCompletely(_uid, entryId);
+    }
+  }
+
   async deleteConcept(_uid: string, conceptId: string): Promise<void> {
     this.concepts.delete(conceptId);
   }

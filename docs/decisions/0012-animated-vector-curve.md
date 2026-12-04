@@ -99,7 +99,7 @@ La cifra no usa GL, pero sí `requestAnimationFrame`. Que también salte apunta 
 
 Se descartó que cada cuadro haga llamadas GL que bloqueen el hilo de JavaScript: tras el calentamiento, un cuadro no usa ninguna de las 25 funciones bloqueantes de `expo-gl`.
 
-Para decidirlo con datos, `components/curveFrameProbe.ts` escribe en la terminal de Metro una línea `[Curva] …` por cada animación. Solo funciona en desarrollo y fuera de Web. Compara las marcas de tiempo con `Date.now()` y cuenta cuadros, fps y el hueco máximo. Se retirará cuando se corrija la causa.
+Para decidirlo con datos, `components/curveFrameProbe.ts` escribe en la terminal de Metro una línea `[Curva] …` por cada animación. Solo funciona en desarrollo y fuera de Web. Compara las marcas de tiempo con `Date.now()` y cuenta cuadros, fps y el hueco máximo. Se retiró el 2026-12-04 a pedido del propietario: la línea ensuciaba la terminal en cada animación.
 
 **Resultado:** el medidor descartó las tres causas. JavaScript envía los cuadros a tiempo y es la superficie de `expo-gl` la que no se refresca en pantalla. Desde el [ADR 0014](0014-android-vector-curve.md) la piel Android usa la curva vectorial como escenario y la escena three.js queda solo en iOS.
 

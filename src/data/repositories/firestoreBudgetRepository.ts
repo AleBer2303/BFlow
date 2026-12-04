@@ -113,6 +113,9 @@ import type {
   UserProfileFields,
 } from './budgetRepositoryTypes';
 
+/** Most values Firestore accepts in one `in` filter. */
+const FIRESTORE_IN_QUERY_LIMIT = 30;
+
 const USER_SUBCOLLECTIONS = [
   'concepts',
   'entries',
@@ -1044,6 +1047,43 @@ export class FirestoreBudgetRepository implements BudgetRepository {
         ...serializeConceptForFirestore(concept),
         updatedAt,
       });
+    });
+  }
+
+  async saveConceptAndLaterEntries(
+    uid: string,
+    concept: Concept,
+    savedEntries: readonly MonthEntry[],
+    deletedEntryIds: readonly string[]
+  ): Promise<void> {
+    // Debt payments of the removed movements (a pending movement rarely has one). Read errors
+    // are not swallowed: a transient one keeps the operation in the offline queue.
+    const paymentRefsToDelete: Array<ReturnType<typeof doc>> = [];
+    for (let start = 0; start < deletedEntryIds.length; start += FIRESTORE_IN_QUERY_LIMIT) {
+      const chunk = deletedEntryIds.slice(start, start + FIRESTORE_IN_QUERY_LIMIT);
+      const paymentsSnap = await getDocs(
+        query(collection(this.db, 'users', uid, 'debtPayments'), where('entryId', 'in', chunk))
+      );
+      paymentRefsToDelete.push(...paymentsSnap.docs.map((snap) => snap.ref));
+    }
+
+    await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
+      batch.set(doc(this.db, 'users', uid, 'concepts', concept.id), {
+        ...serializeConceptForFirestore(concept),
+        updatedAt,
+      });
+      for (const entry of savedEntries) {
+        batch.set(doc(this.db, 'users', uid, 'entries', entry.id), {
+          ...serializeMonthEntryForFirestore(entry),
+          updatedAt,
+        });
+      }
+      for (const entryId of deletedEntryIds) {
+        batch.delete(doc(this.db, 'users', uid, 'entries', entryId));
+      }
+      for (const ref of paymentRefsToDelete) {
+        batch.delete(ref);
+      }
     });
   }
 

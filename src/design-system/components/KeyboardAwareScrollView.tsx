@@ -14,6 +14,10 @@
  * It also lets a child lock the page scroll while it owns a gesture (`useScrollLock`): the
  * Summary curve does it while a finger is on the chart, so a slightly diagonal drag walks
  * the month instead of scrolling the page (iOS gives the gesture to UIScrollView otherwise).
+ *
+ * And it lets a child take the page back to its top (`usePageScroll`): a card that opens at the
+ * top of a tab while the user is far below (the checklist's delete question and edit form)
+ * glides the page up to the start instead of opening off screen.
  */
 
 import React, {
@@ -81,6 +85,27 @@ const ScrollLockContext = createContext<ScrollLockContextValue>(NO_SCROLL_LOCK);
 export function useScrollLock(): ScrollLockContextValue {
   return useContext(ScrollLockContext);
 }
+
+export interface PageScrollOptions {
+  /** False with Reduce Motion: the page jumps instead of gliding. Default true. */
+  animated?: boolean;
+}
+
+export interface PageScrollContextValue {
+  /** Scrolls the page back to its very top (smoothly unless `animated` is false). */
+  scrollToTop: (options?: PageScrollOptions) => void;
+}
+
+const NO_PAGE_SCROLL: PageScrollContextValue = { scrollToTop: () => undefined };
+const PageScrollContext = createContext<PageScrollContextValue>(NO_PAGE_SCROLL);
+
+/** Outside a KeyboardAwareScrollView it does nothing, so components work anywhere. */
+export function usePageScroll(): PageScrollContextValue {
+  return useContext(PageScrollContext);
+}
+
+/** For tests and previews that render a screen without the workspace scroll view. */
+export const PageScrollProvider = PageScrollContext.Provider;
 
 export type KeyboardAwareScrollViewElement = React.ElementRef<typeof ScrollView>;
 
@@ -160,6 +185,13 @@ export const KeyboardAwareScrollView = React.forwardRef<
   }, [scrollEnabled]);
 
   useImperativeHandle(forwardedRef, () => innerScrollRef.current as KeyboardAwareScrollViewElement);
+
+  const scrollToTop = useCallback((options: PageScrollOptions = {}) => {
+    innerScrollRef.current?.scrollTo({ y: 0, animated: options.animated ?? true });
+    scrollYRef.current = 0;
+  }, []);
+
+  const pageScrollValue = useMemo<PageScrollContextValue>(() => ({ scrollToTop }), [scrollToTop]);
 
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -346,6 +378,7 @@ export const KeyboardAwareScrollView = React.forwardRef<
 
   return (
     <KeyboardAwareContext.Provider value={contextValue}>
+      <PageScrollContext.Provider value={pageScrollValue}>
       <ScrollLockContext.Provider value={scrollLockValue}>
         {animatedScrollHandler ? (
           <Reanimated.ScrollView
@@ -379,6 +412,7 @@ export const KeyboardAwareScrollView = React.forwardRef<
           </ScrollView>
         )}
       </ScrollLockContext.Provider>
+      </PageScrollContext.Provider>
     </KeyboardAwareContext.Provider>
   );
 });

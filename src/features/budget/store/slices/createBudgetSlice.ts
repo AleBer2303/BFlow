@@ -8,16 +8,22 @@ import {
   ensureStandardSavingsBuckets,
 } from '../../../../data/repositories/budgetRepository';
 import {
+  addMonthsToMonthKey,
   applyEntryAccountLink,
   buildDebtPaymentsForInstallment,
   closeMonthAndRollover,
   deleteMovement,
+  ensureMonthPlan,
   getMonthNumberFromMonthKey,
+  propagateConceptChangeToLaterMonths,
   registerMovement,
   toAppIsoDate,
   toAppMonthKey,
   toggleMovementStatus,
   toSlugId,
+  withConceptAccountDefaults,
+  withoutSkippedMonth,
+  withSkippedMonth,
   type Concept,
   type DebtPayment,
   type MonthEntry,
@@ -36,6 +42,12 @@ import {
   type BudgetSlice,
   type SliceCreator,
 } from './sliceTypes';
+import {
+  hasLaterMonthsChanges,
+  listOpenMonthKeys,
+  persistLaterMonthsChange,
+  type LaterMonthsChange,
+} from './laterMonthsSync';
 
 export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
   const initial = getStoreInitialState();
@@ -127,6 +139,15 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     let concept = state.concepts.find((c) => c.id === input.conceptId);
     let nextConcepts = state.concepts;
 
+    // ADR 0045 §2.9: registering it again in a month deleted "Solo de <mes>" plans it there again.
+    if (concept && !concept.allowMultiplePerMonth) {
+      const unskipped = withoutSkippedMonth(concept, input.monthKey);
+      if (unskipped !== concept) {
+        concept = unskipped;
+        nextConcepts = state.concepts.map((c) => (c.id === unskipped.id ? unskipped : c));
+      }
+    }
+
     if (
       concept &&
       (input.targetDebtId !== undefined || input.savingsBucketId !== undefined)
@@ -135,7 +156,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         targetDebtId: input.targetDebtId,
         savingsBucketId: input.savingsBucketId,
       });
-      nextConcepts = state.concepts.map((c) => (c.id === concept!.id ? concept! : c));
+      nextConcepts = nextConcepts.map((c) => (c.id === concept!.id ? concept! : c));
     }
 
     const registeredEntries = registerMovement(state.entries, nextConcepts, input);
@@ -154,10 +175,48 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
           state.financialAccounts
         )
       : undefined;
-    const nextEntries =
+    const registeredWithLink =
       updatedEntry && updatedEntry !== registeredEntry
         ? registeredEntries.map((e) => (e === registeredEntry ? updatedEntry : e))
         : registeredEntries;
+
+    // ADR 0045: the card chosen now becomes the concept's default, and reaches the pending
+    // movements the next open months already have.
+    let laterChange: LaterMonthsChange | null = null;
+    let nextEntries = registeredWithLink;
+    const linkGiven = input.accountId !== undefined || input.accountRole !== undefined;
+    if (concept && updatedEntry && linkGiven && !concept.allowMultiplePerMonth) {
+      const conceptBeforeDefaults = concept;
+      const conceptWithDefaults = withConceptAccountDefaults(concept, updatedEntry);
+      if (
+        conceptWithDefaults.defaultAccountId !== conceptBeforeDefaults.defaultAccountId ||
+        conceptWithDefaults.defaultAccountRole !== conceptBeforeDefaults.defaultAccountRole
+      ) {
+        concept = conceptWithDefaults;
+        nextConcepts = nextConcepts.map((c) => (c.id === conceptWithDefaults.id ? conceptWithDefaults : c));
+        const propagated = propagateConceptChangeToLaterMonths({
+          entries: registeredWithLink,
+          concept: conceptWithDefaults,
+          previousConcept: conceptBeforeDefaults,
+          fromMonthKey: addMonthsToMonthKey(input.monthKey, 1),
+          openMonthKeys: listOpenMonthKeys(state),
+          changes: {
+            accountLink: {
+              accountId: updatedEntry.accountId,
+              accountRole: updatedEntry.accountRole,
+            },
+          },
+        });
+        nextEntries = propagated.entries;
+        laterChange = {
+          concept: conceptWithDefaults,
+          savedEntries: propagated.updatedEntries,
+          removedEntries: propagated.removedEntries,
+          removedPayments: [],
+          previousEntries: state.entries,
+        };
+      }
+    }
 
     let nextDebtPayments = state.debtPayments;
     if ((concept?.linkedDebtGroup || concept?.defaultTargetDebtId) && updatedEntry) {
@@ -183,7 +242,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     const authUser = state.authUser;
     if (updatedEntry && isRealAuthUser(authUser)) {
       const entryPayments = nextDebtPayments.filter((dp) => dp.entryId === updatedEntry.id);
-      await executeOptimisticCloudWrite({
+      const primary = await executeOptimisticCloudWrite({
         uid: authUser.uid,
         getCurrentUid: () => get().authUser?.uid,
         operation: {
@@ -214,6 +273,9 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         setStoreState: set,
         onWidgetSync: () => triggerWidgetSync(get()),
       });
+      if (primary.status !== 'rejected' && laterChange && hasLaterMonthsChanges(laterChange)) {
+        await persistLaterMonthsChange(set, get, laterChange);
+      }
     }
   },
 
@@ -277,6 +339,13 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       state.financialAccounts
     );
 
+    // ADR 0045: the card of the first movement is the concept's default, and a recurring concept
+    // also gets its pending movement in the next months that already exist and are open.
+    const conceptToSave = withConceptAccountDefaults(newConcept, newEntry);
+    const laterPlannedEntries = listOpenMonthKeys(state)
+      .filter((monthKey) => monthKey > input.monthKey)
+      .flatMap((monthKey) => ensureMonthPlan(monthKey, [conceptToSave], []));
+
     let createdPayments: DebtPayment[] = [];
     let nextDebtPayments = state.debtPayments;
     if (newConcept.linkedDebtGroup || newConcept.defaultTargetDebtId) {
@@ -293,21 +362,21 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     }
 
     set({
-      concepts: [...state.concepts, newConcept],
-      entries: [...state.entries, newEntry],
+      concepts: [...state.concepts, conceptToSave],
+      entries: [...state.entries, newEntry, ...laterPlannedEntries],
       debtPayments: nextDebtPayments,
     });
     triggerWidgetSync(get());
 
     const authUser = state.authUser;
     if (isRealAuthUser(authUser)) {
-      await executeOptimisticCloudWrite({
+      const primary = await executeOptimisticCloudWrite({
         uid: authUser.uid,
         getCurrentUid: () => get().authUser?.uid,
         operation: {
           type: 'save_custom_concept_and_entry',
           payload: {
-            concept: newConcept,
+            concept: conceptToSave,
             entry: newEntry,
             createdPayments,
           },
@@ -316,7 +385,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
           const repo = getBudgetRepository();
           await repo.saveCustomConceptAndEntry(
             authUser.uid,
-            newConcept,
+            conceptToSave,
             newEntry,
             createdPayments
           );
@@ -332,6 +401,15 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         setStoreState: set,
         onWidgetSync: () => triggerWidgetSync(get()),
       });
+      if (primary.status !== 'rejected' && laterPlannedEntries.length > 0) {
+        await persistLaterMonthsChange(set, get, {
+          concept: conceptToSave,
+          savedEntries: laterPlannedEntries,
+          removedEntries: [],
+          removedPayments: [],
+          previousEntries: state.entries,
+        });
+      }
     }
   },
 
@@ -530,7 +608,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     const monthDebts =
       state.debtsByMonth[updatedEntry.monthKey] ?? [];
     const existingConcept = state.concepts.find((c) => c.id === target.conceptId);
-    const updatedConcept = existingConcept
+    const linkedConcept = existingConcept
       ? applyConceptLinkageUpdates(
           {
             ...existingConcept,
@@ -547,10 +625,56 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         )
       : undefined;
 
-    const nextEntries = state.entries.map((e) => (e.id === entryId ? updatedEntry : e));
+    // ADR 0045: the card of the edited movement becomes the concept's default.
+    const linkGiven = updates.accountId !== undefined || updates.accountRole !== undefined;
+    const updatedConcept =
+      linkedConcept && linkGiven
+        ? withConceptAccountDefaults(linkedConcept, updatedEntry)
+        : linkedConcept;
+
+    const entriesWithEdit = state.entries.map((e) => (e.id === entryId ? updatedEntry : e));
     const nextConcepts = state.concepts.map((c) =>
       c.id === target.conceptId && updatedConcept ? updatedConcept : c
     );
+
+    // ADR 0045: what changed reaches the pending movements of the next open months; a month
+    // where the concept stops ("Mantener cada mes" off) loses its pending movement.
+    let laterChange: LaterMonthsChange | null = null;
+    let nextEntries = entriesWithEdit;
+    if (existingConcept && updatedConcept && !existingConcept.allowMultiplePerMonth) {
+      const shownAmount = target.actualAmount > 0 ? target.actualAmount : target.plannedAmount;
+      const accountLinkChanged =
+        updatedEntry.accountId !== target.accountId ||
+        updatedEntry.accountRole !== target.accountRole;
+      const propagated = propagateConceptChangeToLaterMonths({
+        entries: entriesWithEdit,
+        concept: updatedConcept,
+        previousConcept: existingConcept,
+        fromMonthKey: addMonthsToMonthKey(target.monthKey, 1),
+        openMonthKeys: listOpenMonthKeys(state),
+        changes: {
+          ...(nextName !== target.conceptName ? { conceptName: nextName } : {}),
+          ...(safeActual !== shownAmount ? { amount: safePlanned } : {}),
+          ...(accountLinkChanged
+            ? {
+                accountLink: {
+                  accountId: updatedEntry.accountId,
+                  accountRole: updatedEntry.accountRole,
+                },
+              }
+            : {}),
+        },
+      });
+      nextEntries = propagated.entries;
+      const removedIds = new Set(propagated.removedEntries.map((e) => e.id));
+      laterChange = {
+        concept: updatedConcept,
+        savedEntries: propagated.updatedEntries,
+        removedEntries: propagated.removedEntries,
+        removedPayments: state.debtPayments.filter((dp) => removedIds.has(dp.entryId)),
+        previousEntries: state.entries,
+      };
+    }
 
     let nextDebtPayments = state.debtPayments;
     let entryPaymentsForCloud: DebtPayment[] | undefined;
@@ -571,6 +695,10 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       nextDebtPayments = state.debtPayments.filter((dp) => dp.entryId !== updatedEntry.id);
       entryPaymentsForCloud = [];
     }
+    if (laterChange && laterChange.removedPayments.length > 0) {
+      const removedPaymentIds = new Set(laterChange.removedPayments.map((dp) => dp.id));
+      nextDebtPayments = nextDebtPayments.filter((dp) => !removedPaymentIds.has(dp.id));
+    }
 
     set({
       entries: nextEntries,
@@ -584,7 +712,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const uid = authUser.uid;
       const paymentsForSync =
         entryPaymentsForCloud ?? nextDebtPayments.filter((dp) => dp.entryId === entryId);
-      await executeOptimisticCloudWrite({
+      const primary = await executeOptimisticCloudWrite({
         uid,
         getCurrentUid: () => get().authUser?.uid,
         operation: {
@@ -615,22 +743,80 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         setStoreState: set,
         onWidgetSync: () => triggerWidgetSync(get()),
       });
+      if (primary.status !== 'rejected' && laterChange && hasLaterMonthsChanges(laterChange)) {
+        await persistLaterMonthsChange(set, get, laterChange);
+      }
     }
   },
 
-  deleteEntryById: async (entryId) => {
+  deleteEntryById: async (entryId, options) => {
     const state = get();
     const target = state.entries.find((e) => e.id === entryId);
     if (!target) return;
 
     const previousEntries = state.entries;
     const previousDebtPayments = state.debtPayments;
+    const previousConcepts = state.concepts;
 
-    const nextEntries = state.entries.filter((e) => e.id !== entryId);
-    const nextDebtPayments = state.debtPayments.filter((dp) => dp.entryId !== entryId);
+    const entriesWithoutTarget = state.entries.filter((e) => e.id !== entryId);
+    let nextEntries = entriesWithoutTarget;
+    let nextConcepts = state.concepts;
+    let laterChange: LaterMonthsChange | null = null;
+
+    // ADR 0045, "Este y los siguientes": the concept stops in this month, and the next open
+    // months lose its pending movement (paid ones are history and stay).
+    const concept = state.concepts.find((c) => c.id === target.conceptId);
+    if (options?.scope === 'following' && concept && !concept.allowMultiplePerMonth) {
+      const inactiveFromMonthKey =
+        concept.inactiveFromMonthKey !== undefined && concept.inactiveFromMonthKey < target.monthKey
+          ? concept.inactiveFromMonthKey
+          : target.monthKey;
+      const stoppedConcept: Concept = { ...concept, inactiveFromMonthKey };
+      nextConcepts = state.concepts.map((c) => (c.id === concept.id ? stoppedConcept : c));
+      const propagated = propagateConceptChangeToLaterMonths({
+        entries: entriesWithoutTarget,
+        concept: stoppedConcept,
+        previousConcept: concept,
+        fromMonthKey: target.monthKey,
+        openMonthKeys: listOpenMonthKeys(state),
+        changes: {},
+      });
+      nextEntries = propagated.entries;
+      const removedIds = new Set(propagated.removedEntries.map((e) => e.id));
+      laterChange = {
+        concept: stoppedConcept,
+        previousConcept: concept,
+        savedEntries: [],
+        removedEntries: propagated.removedEntries,
+        removedPayments: state.debtPayments.filter((dp) => removedIds.has(dp.entryId)),
+        previousEntries: state.entries,
+      };
+    } else if (concept) {
+      // ADR 0045 §2.9, "Solo de <mes>" (and a movement that does not repeat): the concept
+      // remembers the month, so planning it again (deleting the month and closing the one before)
+      // does not bring the movement back.
+      const skippingConcept = withSkippedMonth(concept, target.monthKey);
+      if (skippingConcept !== concept) {
+        nextConcepts = state.concepts.map((c) => (c.id === concept.id ? skippingConcept : c));
+        laterChange = {
+          concept: skippingConcept,
+          previousConcept: concept,
+          savedEntries: [],
+          removedEntries: [],
+          removedPayments: [],
+          previousEntries: state.entries,
+        };
+      }
+    }
+
+    const removedPaymentIds = new Set(laterChange?.removedPayments.map((dp) => dp.id) ?? []);
+    const nextDebtPayments = state.debtPayments.filter(
+      (dp) => dp.entryId !== entryId && !removedPaymentIds.has(dp.id)
+    );
 
     set({
       entries: nextEntries,
+      concepts: nextConcepts,
       debtPayments: nextDebtPayments,
     });
     triggerWidgetSync(get());
@@ -638,7 +824,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     const authUser = state.authUser;
     if (isRealAuthUser(authUser)) {
       const uid = authUser.uid;
-      await executeOptimisticCloudWrite({
+      const primary = await executeOptimisticCloudWrite({
         uid,
         getCurrentUid: () => get().authUser?.uid,
         operation: {
@@ -656,6 +842,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         rollback: () => {
           set({
             entries: previousEntries,
+            concepts: previousConcepts,
             debtPayments: previousDebtPayments,
           });
         },
@@ -663,6 +850,9 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         setStoreState: set,
         onWidgetSync: () => triggerWidgetSync(get()),
       });
+      if (primary.status !== 'rejected' && laterChange) {
+        await persistLaterMonthsChange(set, get, laterChange);
+      }
     }
   },
 
@@ -750,6 +940,13 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     const previousDebtsByMonth = state.debtsByMonth;
     const previousSavingsBucketsByMonth = state.savingsBucketsByMonth;
 
+    // ADR 0045: closing again a reopened month keeps the next month as it is (its deleted and
+    // edited movements, its own debts and buckets); only its opening balances are rolled again.
+    const nextMonthKey = addMonthsToMonthKey(currentMonthKey, 1);
+    const nextMonthExists =
+      state.availableMonths.includes(nextMonthKey) &&
+      state.entries.some((e) => e.monthKey === nextMonthKey);
+
     const result = closeMonthAndRollover({
       closingMonthKey: currentMonthKey,
       closedAtIso,
@@ -758,6 +955,14 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       debts: currentDebts,
       debtPayments: currentDebtPayments,
       savingsBuckets: currentBuckets,
+      ...(nextMonthExists
+        ? {
+            existingNextMonth: {
+              debts: state.debtsByMonth[nextMonthKey] ?? [],
+              savingsBuckets: state.savingsBucketsByMonth[nextMonthKey] ?? [],
+            },
+          }
+        : {}),
     });
 
     const otherMonthsEntries = state.entries.filter((e) => e.monthKey !== result.nextMonthKey);

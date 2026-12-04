@@ -64,7 +64,7 @@ La curva vectorial se dibuja con `react-native-svg` y se actualiza por el mismo 
 - En Android no se ejecuta el puente JNI de `expo-gl`. La regla keep del ADR 0013 se conserva: el paquete sigue en el `.apk`.
 - Durante la animación, React vuelve a renderizar el SVG en cada cuadro (unos 7 s tras la entrada, 6 s tras un cambio de métrica). En reposo no hay trabajo.
 - Para devolver la escena 3D a Android basta cambiar `platformSkins.android.curveStage` a `scene-3d`. Antes hay que confirmar en un teléfono que la superficie GL se refresca.
-- `curveFrameProbe` sigue activo en desarrollo para la escena de iOS. En Android ya no mide nada. Se puede retirar cuando la curva esté confirmada en el teléfono.
+- `curveFrameProbe` sigue activo en desarrollo para la escena de iOS. En Android ya no mide nada. Se retiró el 2026-12-04 (ADR 0012 §5).
 
 ## 4. Validación
 

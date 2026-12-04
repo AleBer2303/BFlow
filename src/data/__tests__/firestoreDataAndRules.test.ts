@@ -125,6 +125,23 @@ describe('Phase 3: Firebase Config, Zod Mappers, Idempotent Sample, Repository &
     const serializedConcept = serializeConceptForFirestore(sample.concepts[0]!);
     expect(parseConceptFromFirestore(serializedConcept).id).toBe(sample.concepts[0]!.id);
 
+    // ADR 0045 §2.9: months deleted "Solo de <mes>" round-trip; a bad month or too many are refused.
+    const skipping = { ...sample.concepts[0]!, skippedMonthKeys: ['2026-11', '2027-01'] };
+    expect(parseConceptFromFirestore(serializeConceptForFirestore(skipping)).skippedMonthKeys).toEqual([
+      '2026-11',
+      '2027-01',
+    ]);
+    expect(() =>
+      serializeConceptForFirestore({ ...sample.concepts[0]!, skippedMonthKeys: ['2026-13'] })
+    ).toThrow();
+    const tooMany = Array.from(
+      { length: 37 },
+      (_, i) => `${2027 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`
+    );
+    expect(() =>
+      serializeConceptForFirestore({ ...sample.concepts[0]!, skippedMonthKeys: tooMany })
+    ).toThrow();
+
     const serializedEntry = serializeMonthEntryForFirestore(sample.entries[0]!);
     expect(parseMonthEntryFromFirestore(serializedEntry).id).toBe(sample.entries[0]!.id);
 
@@ -300,6 +317,8 @@ describe('Phase 3: Firebase Config, Zod Mappers, Idempotent Sample, Repository &
     expect(rulesContent).toContain('val is int && val >= 0');
     expect(rulesContent).toContain('^\\\\d{4}-(0[1-9]|1[0-2])$');
     expect(rulesContent).toContain('match /concepts/{conceptId}');
+    expect(rulesContent).toContain("'skippedMonthKeys',");
+    expect(rulesContent).toContain('data.skippedMonthKeys is list && data.skippedMonthKeys.size() <= 36');
     expect(rulesContent).toContain('match /entries/{entryId}');
     expect(rulesContent).toContain('match /debts/{debtId}');
     expect(rulesContent).toContain("'monthlyInterestRate',");

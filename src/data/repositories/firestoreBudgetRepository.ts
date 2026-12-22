@@ -20,6 +20,7 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
+  type QueryDocumentSnapshot,
   type WriteBatch,
 } from 'firebase/firestore';
 import {
@@ -38,6 +39,8 @@ import type {
   ProvisionPlan,
   MonthEntry,
   MonthSnapshot,
+  SavingsPocket,
+  SavingsPocketParentType,
 } from '../../domain/models/types';
 import { getFirebaseDb } from '../firebase/firebaseConfig';
 import { updatePersistedAccountRevision } from '../../platform/storage/accountCache';
@@ -47,6 +50,7 @@ import {
   parseDebtFromFirestore,
   parseDebtPaymentFromFirestore,
   parseFinancialAccountFromFirestore,
+  parseSavingsPocketFromFirestore,
   parseProvisionPlanFromFirestore,
   parseMonthEntryFromFirestore,
   parseMonthSnapshotFromFirestore,
@@ -55,6 +59,7 @@ import {
   serializeDebtForFirestore,
   serializeDebtPaymentForFirestore,
   serializeFinancialAccountForFirestore,
+  serializeSavingsPocketForFirestore,
   serializeProvisionPlanForFirestore,
   serializeMonthEntryForFirestore,
   serializeMonthSnapshotForFirestore,
@@ -125,6 +130,7 @@ const USER_SUBCOLLECTIONS = [
   'provisionPlans',
   'monthSnapshots',
   'financialAccounts',
+  'savingsPockets',
   'widgetSnapshots',
 ] as const;
 
@@ -283,9 +289,10 @@ export class FirestoreBudgetRepository implements BudgetRepository {
     const historyPlan = options?.isRegistration
       ? null
       : planArchivedHistory(options?.cachedAccount);
-    const [firstReads, financialAccountsSnap] = await Promise.all([
+    const [firstReads, financialAccountsSnap, savingsPocketDocs] = await Promise.all([
       this.readCloudAccountDocuments(uid, historyPlan, preloadedUserSnap),
       getDocs(collection(this.db, 'users', uid, 'financialAccounts')),
+      this.readSavingsPocketDocuments(uid),
     ]);
     const reads = firstReads;
     const userData = readUserDocumentData(reads.userSnap);
@@ -379,10 +386,34 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       provisionPlan: resolveProvisionPlan(reads.planRead.data),
       closedSnapshots,
       financialAccounts,
+      savingsPockets: safeParseList(savingsPocketDocs, parseSavingsPocketFromFirestore),
       needsOnboarding,
       dataRevision: userDocumentSync.existingDataRevision ?? generateDataRevision(),
       historySyncedAt,
     };
+  }
+
+  /**
+   * Yield pockets (ADR 0048), all of them or the ones of a parent. While `firestore.rules` with
+   * this collection is not deployed the read is denied: no pocket can exist yet, so it counts as
+   * empty instead of blocking the whole account load or the delete of its parent.
+   */
+  private async readSavingsPocketDocuments(
+    uid: string,
+    parent?: { type: SavingsPocketParentType; id: string }
+  ): Promise<QueryDocumentSnapshot[]> {
+    const pocketsRef = collection(this.db, 'users', uid, 'savingsPockets');
+    try {
+      const snap = await getDocs(
+        parent ? query(pocketsRef, where('parentId', '==', parent.id)) : pocketsRef
+      );
+      return parent
+        ? snap.docs.filter((pocketDoc) => pocketDoc.data().parentType === parent.type)
+        : snap.docs;
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'permission-denied') return [];
+      throw error;
+    }
   }
 
   /**
@@ -1166,10 +1197,39 @@ export class FirestoreBudgetRepository implements BudgetRepository {
     });
   }
 
-  /** Linked entries keep their `accountId`; the domain ignores ids without an account. */
+  /**
+   * Linked entries keep their `accountId`; the domain ignores ids without an account. The yield
+   * pockets inside the account go with it (ADR 0048).
+   */
   async deleteFinancialAccount(uid: string, accountId: string): Promise<void> {
+    const pocketDocs = await this.readSavingsPocketDocuments(uid, {
+      type: 'account',
+      id: accountId,
+    });
+    const writes: CascadeWrite[] = [
+      ...pocketDocs.map((snap): CascadeWrite => (batch) => batch.delete(snap.ref)),
+      (batch) => batch.delete(doc(this.db, 'users', uid, 'financialAccounts', accountId)),
+    ];
+    for (const chunk of chunkCascadeWrites(writes)) {
+      await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
+        for (const write of chunk) write(batch, updatedAt);
+      });
+    }
+  }
+
+  /** ADR 0048: the whole pocket in one document, overwritten so a cleared field disappears. */
+  async saveSavingsPocket(uid: string, pocket: SavingsPocket): Promise<void> {
+    await this.commitUserDataMutationBatch(uid, (batch, updatedAt) => {
+      batch.set(doc(this.db, 'users', uid, 'savingsPockets', pocket.id), {
+        ...serializeSavingsPocketForFirestore(pocket),
+        updatedAt,
+      });
+    });
+  }
+
+  async deleteSavingsPocket(uid: string, pocketId: string): Promise<void> {
     await this.commitUserDataMutationBatch(uid, (batch) => {
-      batch.delete(doc(this.db, 'users', uid, 'financialAccounts', accountId));
+      batch.delete(doc(this.db, 'users', uid, 'savingsPockets', pocketId));
     });
   }
 
@@ -1203,16 +1263,19 @@ export class FirestoreBudgetRepository implements BudgetRepository {
   }
 
   /**
-   * ADR 0035: deletes the bucket and the `savingsContribution` of the concepts that fed it,
-   * in the same batch while it fits.
+   * ADR 0035: deletes the bucket, the `savingsContribution` of the concepts that fed it and the
+   * yield pockets inside it (ADR 0048), in the same batch while it fits.
    */
   async deleteSavingsBucket(uid: string, bucketId: string): Promise<void> {
-    const conceptsSnap = await getDocs(
-      query(
-        collection(this.db, 'users', uid, 'concepts'),
-        where('savingsContribution.bucketId', '==', bucketId)
-      )
-    );
+    const [conceptsSnap, pocketDocs] = await Promise.all([
+      getDocs(
+        query(
+          collection(this.db, 'users', uid, 'concepts'),
+          where('savingsContribution.bucketId', '==', bucketId)
+        )
+      ),
+      this.readSavingsPocketDocuments(uid, { type: 'bucket', id: bucketId }),
+    ]);
 
     const writes: CascadeWrite[] = [
       ...conceptsSnap.docs.map(
@@ -1220,6 +1283,7 @@ export class FirestoreBudgetRepository implements BudgetRepository {
           (batch, updatedAt) =>
             batch.update(snap.ref, { savingsContribution: deleteField(), updatedAt })
       ),
+      ...pocketDocs.map((snap): CascadeWrite => (batch) => batch.delete(snap.ref)),
       (batch) => batch.delete(doc(this.db, 'users', uid, 'savingsBuckets', bucketId)),
     ];
 

@@ -24,6 +24,8 @@ import {
 } from '../../../design-system';
 import { isSavingsAccount, type FinancialAccountMonthSummary } from '../../../domain';
 
+import { PocketsBreakdown } from './PocketsBreakdown';
+
 export type AccountCardActionMode = 'edit' | 'delete' | null;
 
 export interface FinancialAccountCardProps {
@@ -109,13 +111,21 @@ export const FinancialAccountCard = React.memo(function FinancialAccountCard({
                 : 'Valor pendiente de pago'
               : isOverdrawn
                 ? 'Saldo en sobregiro'
-                : 'Saldo disponible'}
+                : summary.pockets
+                  ? 'Saldo total'
+                  : 'Saldo disponible'}
           </AppText>
           <CurrencyText
             testID={`account-balance-${summary.accountId}`}
             amount={hasBalanceInFavor ? -summary.closingBalance : summary.closingBalance}
             variant="title1"
             tone={isCredit ? 'debt' : isOverdrawn ? 'expense' : 'income'}
+          />
+
+          <PocketsBreakdown
+            parentId={summary.accountId}
+            total={summary.closingBalance}
+            pockets={summary.pockets}
           />
 
           {isCredit && summary.creditLimit !== undefined ? (

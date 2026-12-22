@@ -239,7 +239,7 @@ describe('describeAccountLink', () => {
     expect(describeAccountLink(ACCOUNTS, 'expense', NOMINA.id, 'payment')).toBe('Nómina');
   });
 
-  it('describes the cash flow and account balance effect for each combination (ADR 0046)', () => {
+  it('describes the cash flow and account balance effect for each combination (ADR 0046 and 0049)', () => {
     expect(describeAccountLinkEffect(undefined, 'expense', 'purchase')).toBeNull();
     expect(describeAccountLinkEffect(VISA, 'expense', 'purchase')).toContain(
       'no resta del Flujo Neto'
@@ -251,7 +251,7 @@ describe('describeAccountLink', () => {
       'no suma al Flujo Neto'
     );
     expect(describeAccountLinkEffect(NOMINA, 'expense', 'purchase')).toContain(
-      'no resta del Flujo Neto'
+      'y se resta del Flujo Neto'
     );
     expect(describeAccountLinkEffect(NOMINA, 'income', 'purchase')).toContain(
       'ingresos del mes'

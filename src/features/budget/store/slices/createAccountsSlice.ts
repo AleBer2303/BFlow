@@ -13,6 +13,7 @@ import {
   type FinancialAccount,
 } from '../../../../domain';
 import { executeOptimisticCloudWrite } from '../../../../platform/storage/offlineWriteQueue';
+import { withoutPocketsOf } from './createPocketsSlice';
 import {
   getBudgetRepository,
   getStoreInitialState,
@@ -140,8 +141,12 @@ export const createAccountsSlice: SliceCreator<AccountsSlice> = (set, get) => {
       const state = get();
       if (!state.financialAccounts.some((a) => a.id === accountId)) return;
       const previousAccounts = state.financialAccounts;
+      const previousPockets = state.savingsPockets;
 
-      set({ financialAccounts: state.financialAccounts.filter((a) => a.id !== accountId) });
+      set({
+        financialAccounts: state.financialAccounts.filter((a) => a.id !== accountId),
+        savingsPockets: withoutPocketsOf(state.savingsPockets, 'account', accountId),
+      });
       triggerWidgetSync(get());
 
       const authUser = state.authUser;
@@ -154,7 +159,8 @@ export const createAccountsSlice: SliceCreator<AccountsSlice> = (set, get) => {
           performCloudWrite: async () => {
             await getBudgetRepository().deleteFinancialAccount(uid, accountId);
           },
-          rollback: () => set({ financialAccounts: previousAccounts }),
+          rollback: () =>
+            set({ financialAccounts: previousAccounts, savingsPockets: previousPockets }),
           friendlyErrorMessage: 'No se pudo eliminar la tarjeta o cuenta en la nube.',
           setStoreState: set,
           onWidgetSync: () => triggerWidgetSync(get()),

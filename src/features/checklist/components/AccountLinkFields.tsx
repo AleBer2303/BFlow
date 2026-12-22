@@ -74,7 +74,7 @@ export function describeAccountLinkEffect(
   }
   return movementType === 'income'
     ? 'Suma al saldo de esta cuenta y a tus ingresos del mes.'
-    : 'Se descuenta directamente del saldo de esta cuenta (no resta del Flujo Neto).';
+    : 'Se descuenta del saldo de esta cuenta y se resta del Flujo Neto.';
 }
 
 export function AccountLinkFields({

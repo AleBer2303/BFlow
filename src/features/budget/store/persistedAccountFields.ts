@@ -24,6 +24,7 @@ export const PERSISTED_ACCOUNT_FIELDS = [
   'provisionPlan',
   'closedSnapshots',
   'financialAccounts',
+  'savingsPockets',
   'needsOnboarding',
 ] as const satisfies readonly (keyof BudgetStoreState)[];
 
@@ -58,6 +59,7 @@ export function buildPersistedAccountData(state: PersistedAccountFields): FullCl
     provisionPlan: state.provisionPlan,
     closedSnapshots: state.closedSnapshots,
     financialAccounts: state.financialAccounts,
+    savingsPockets: state.savingsPockets,
     needsOnboarding: state.needsOnboarding,
   };
 }

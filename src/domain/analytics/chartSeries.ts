@@ -11,7 +11,7 @@
 
 import { entryAffectsMonthlyCashFlow } from '../accounts/financialAccounts';
 import { calculateMonthlyBudgetSummary } from '../budget/budgetCalculator';
-import { addMonthsToMonthKey, assertValidMonthKey } from '../date/monthKey';
+import { addMonthsToMonthKey, assertValidMonthKey, toAppIsoDate } from '../date/monthKey';
 import { calculateDebtsSummary, type DebtPayoffProjection } from '../debts/debtCalculator';
 import type {
   Concept,
@@ -22,9 +22,15 @@ import type {
   MonthlyBudgetSummary,
   MonthSnapshot,
   SavingsBucket,
+  SavingsPocket,
 } from '../models/types';
 import { assertSafeMoneyInteger, sumMoneyIntegers } from '../money/money';
 import { calculateMonthlySavingsSummary } from '../savings/savingsCalculator';
+import {
+  calculatePocketTotalsByParent,
+  withPocketYieldInSavings,
+  type PocketTotalsByParent,
+} from '../savings/savingsPockets';
 
 /** Months shown by the history charts: half a year fits a 320pt phone with readable bars. */
 export const DEFAULT_CHART_HISTORY_MONTHS = 6;
@@ -44,6 +50,10 @@ export interface MonthlyHistoryInput {
   savingsBucketsByMonth: Readonly<Record<string, readonly SavingsBucket[]>>;
   closedSnapshots: Readonly<Record<string, MonthSnapshot>>;
   financialAccounts?: readonly FinancialAccount[];
+  /** Yield pockets (ADR 0048): the yield of the ones inside funds is added to every month. */
+  savingsPockets?: readonly SavingsPocket[];
+  /** Today (`YYYY-MM-DD`), up to which the pockets have earned. */
+  todayIso?: string;
   maxMonths?: number;
 }
 
@@ -255,6 +265,34 @@ function buildPointFromSnapshot(
 }
 
 /**
+ * Snapshots freeze the funds without the yield of their pockets (ADR 0048), so it is added when
+ * the point is read, only to the funds the snapshot knows.
+ */
+function withPocketYieldInPoint(
+  point: MonthlyHistoryPoint,
+  totals: PocketTotalsByParent
+): MonthlyHistoryPoint {
+  if (totals.size === 0) return point;
+  const yieldOf = (bucketId: string): number => totals.get(bucketId)?.trackedYield ?? 0;
+  const savingsBuckets = point.savingsBuckets.map((bucket) => ({
+    ...bucket,
+    balance: bucket.balance + yieldOf(bucket.id),
+  }));
+  const ids = point.savingsBuckets.map((bucket) => bucket.id);
+  const reserveYield = sumMoneyIntegers(ids.filter((id) => RESERVE_BUCKET_IDS.has(id)).map(yieldOf));
+  const savingsYield = ids.includes('savings') ? yieldOf('savings') : 0;
+  const totalYield = sumMoneyIntegers(ids.map(yieldOf));
+  return {
+    ...point,
+    savingsBuckets,
+    reserveBalance: point.reserveBalance + reserveYield,
+    savingsBalance: point.savingsBalance + savingsYield,
+    otherSavingsBalance: point.otherSavingsBalance + totalYield - reserveYield - savingsYield,
+    totalSavings: point.totalSavings + totalYield,
+  };
+}
+
+/**
  * One point per month of the window, oldest first.
  * - Earlier closed months read their snapshot: the frozen balances that rolled over.
  * - The active month is always computed live, exactly like the tabs compute it, even when
@@ -264,13 +302,20 @@ function buildPointFromSnapshot(
  */
 export function buildMonthlyHistory(input: MonthlyHistoryInput): MonthlyHistoryPoint[] {
   const window = resolveHistoryWindow(input.monthKeys, input.activeMonthKey, input.maxMonths);
+  const todayIso = input.todayIso ?? toAppIsoDate();
 
   return window.map((monthKey) => {
     const buckets = input.savingsBucketsByMonth[monthKey] ?? [];
     const snapshot = input.closedSnapshots[monthKey];
     const isActive = monthKey === input.activeMonthKey;
+    const pocketTotals = calculatePocketTotalsByParent(
+      input.savingsPockets,
+      'bucket',
+      monthKey,
+      todayIso
+    );
     if (snapshot && !isActive) {
-      return buildPointFromSnapshot(snapshot, buckets);
+      return withPocketYieldInPoint(buildPointFromSnapshot(snapshot, buckets), pocketTotals);
     }
 
     const budget = calculateMonthlyBudgetSummary(
@@ -278,12 +323,9 @@ export function buildMonthlyHistory(input: MonthlyHistoryInput): MonthlyHistoryP
       monthKey,
       input.financialAccounts
     );
-    const savings = calculateMonthlySavingsSummary(
-      buckets,
-      input.concepts,
-      input.entries,
-      budget,
-      monthKey
+    const savings = withPocketYieldInSavings(
+      calculateMonthlySavingsSummary(buckets, input.concepts, input.entries, budget, monthKey),
+      pocketTotals
     );
 
     const debts = calculateDebtsSummary(

@@ -1,6 +1,6 @@
 # 0046. Aislamiento del flujo neto para movimientos pagados con tarjetas o cuentas
 
-- **Estado:** Aceptado
+- **Estado:** Aceptado. Enmendado por el [ADR 0049](0049-debit-expenses-count-in-cash-flow.md): los gastos con cuenta corriente o de ahorros sí restan del Flujo Neto.
 - **Fecha:** 2026-12-21
 - **Contexto:** Extiende el [ADR 0034](0034-credit-cards-and-debit-accounts.md) y aplica `AGENTS.md` §5.2 (cambio en fórmulas de negocio y criterios contables).
 - **Autores:** Architect, UI Builder y QA Engineer

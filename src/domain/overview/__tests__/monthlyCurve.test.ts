@@ -313,7 +313,7 @@ describe('buildMonthlyCurve', () => {
     ).toBe(expectedDays);
   });
 
-  it('excludes credit purchases, debit expenses and credit refunds from curve deltas (ADR 0046)', () => {
+  it('excludes only credit purchases and refunds from curve deltas (ADR 0046 and 0049)', () => {
     const financialAccounts: FinancialAccount[] = [
       {
         id: 'acc_visa',
@@ -366,16 +366,17 @@ describe('buildMonthlyCurve', () => {
     expect(series.income.values[0]).toBe(0);
     expect(lastValue(series.income.values)).toBe(1_000);
     expect(series.expenses.values[0]).toBe(0);
-    expect(lastValue(series.expenses.values)).toBe(100);
+    expect(lastValue(series.expenses.values)).toBe(300);
     expect(series.flow.values[0]).toBe(0);
     expect(series.flow.values[4]).toBe(1_000); // credit purchase did not dip flow
-    expect(series.flow.values[6]).toBe(1_000); // debit expense did not dip flow
-    expect(series.flow.values[8]).toBe(900); // credit payment did
-    expect(series.flow.projectedClose).toBe(900); // pending credit purchase excluded
-    // Savings opened at 1_500, +1_000 income on day 2, +200 reserve contribution on day 6, -100 cc payment on day 8.
+    expect(series.flow.values[6]).toBe(800); // debit expense did
+    expect(series.flow.values[8]).toBe(700); // credit payment did too
+    expect(series.flow.projectedClose).toBe(700); // pending credit purchase excluded
+    // Savings opened at 1_500, +1_000 income on day 2, on day 6 -200 from the bank and
+    // +200 to the reserve, -100 cc payment on day 8.
     expect(series.savings.values[0]).toBe(1_500);
-    expect(series.savings.values[6]).toBe(2_700);
-    expect(lastValue(series.savings.values)).toBe(2_600);
+    expect(series.savings.values[6]).toBe(2_500);
+    expect(lastValue(series.savings.values)).toBe(2_400);
   });
 
   it('rejects invalid month keys, dates and decimal money', () => {

@@ -30,6 +30,7 @@ import type {
   FinancialAccount,
   ProvisionPlan,
   MonthEntry,
+  SavingsPocket,
 } from '../../domain';
 import { persistentStorage } from './persistentStorageAdapter';
 
@@ -63,6 +64,8 @@ export interface QueuedWritePayloads {
   delete_debt: { debtId: string };
   save_financial_account: { account: FinancialAccount };
   delete_financial_account: { accountId: string };
+  save_savings_pocket: { pocket: SavingsPocket };
+  delete_savings_pocket: { pocketId: string };
   save_provision_plan: { plan: ProvisionPlan };
   save_savings_bucket: {
     bucketId: string;
@@ -146,6 +149,8 @@ const PAYLOAD_SCHEMAS: { [K in QueuedWriteType]: z.ZodType } = {
   delete_debt: z.looseObject({ debtId: idString }),
   save_financial_account: z.looseObject({ account: entityShape }),
   delete_financial_account: z.looseObject({ accountId: idString }),
+  save_savings_pocket: z.looseObject({ pocket: entityShape }),
+  delete_savings_pocket: z.looseObject({ pocketId: idString }),
   save_provision_plan: z.looseObject({ plan: z.looseObject({ items: z.array(z.unknown()) }) }),
   save_savings_bucket: z.looseObject({
     bucketId: idString,
@@ -325,6 +330,10 @@ export function getOperationTargetKey(op: QueuedWriteRequest): string | null {
       return `account_${op.payload.account.id}`;
     case 'delete_financial_account':
       return `account_${op.payload.accountId}`;
+    case 'save_savings_pocket':
+      return `pocket_${op.payload.pocket.id}`;
+    case 'delete_savings_pocket':
+      return `pocket_${op.payload.pocketId}`;
     case 'save_savings_bucket':
     case 'delete_savings_bucket':
       return `bucket_${migrateBucketId(op.payload.bucketId)}`;
@@ -352,6 +361,7 @@ const SUPERSEDING_DELETES: ReadonlySet<QueuedWriteType> = new Set<QueuedWriteTyp
   'delete_concept',
   'delete_debt',
   'delete_financial_account',
+  'delete_savings_pocket',
   'delete_savings_bucket',
 ]);
 
@@ -361,6 +371,7 @@ const MERGEABLE_SAVES: ReadonlySet<QueuedWriteType> = new Set<QueuedWriteType>([
   'save_concept',
   'save_debt',
   'save_financial_account',
+  'save_savings_pocket',
   'save_provision_plan',
   'save_savings_bucket',
   'save_user_profile',
@@ -819,6 +830,12 @@ async function executeQueuedOperation(
       return;
     case 'delete_financial_account':
       await repo.deleteFinancialAccount(uid, op.payload.accountId);
+      return;
+    case 'save_savings_pocket':
+      await repo.saveSavingsPocket(uid, op.payload.pocket);
+      return;
+    case 'delete_savings_pocket':
+      await repo.deleteSavingsPocket(uid, op.payload.pocketId);
       return;
     case 'save_provision_plan':
       await repo.saveProvisionPlan(uid, op.payload.plan);

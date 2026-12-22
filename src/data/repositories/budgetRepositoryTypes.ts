@@ -16,6 +16,7 @@ import type {
   MonthEntry,
   MonthSnapshot,
   SavingsBucket,
+  SavingsPocket,
 } from '../../domain/models/types';
 
 export interface MonthWorkspaceData {
@@ -41,6 +42,8 @@ export interface FullCloudAccountData {
   closedSnapshots: Record<string, MonthSnapshot>;
   /** Credit cards and debit accounts (ADR 0034); missing in caches written before it. */
   financialAccounts?: FinancialAccount[];
+  /** Yield pockets (ADR 0048); missing in caches written before it. */
+  savingsPockets?: SavingsPocket[];
   needsOnboarding?: boolean;
   dataRevision?: string;
   /** When this data last received everything the cloud had (ISO); see historyWindow.ts. */
@@ -142,7 +145,10 @@ export interface BudgetRepository {
   saveDebt(uid: string, debt: Debt): Promise<void>;
   deleteDebt(uid: string, debtId: string): Promise<void>;
   saveFinancialAccount(uid: string, account: FinancialAccount): Promise<void>;
+  /** Deletes the account and the yield pockets inside it (ADR 0048). */
   deleteFinancialAccount(uid: string, accountId: string): Promise<void>;
+  saveSavingsPocket(uid: string, pocket: SavingsPocket): Promise<void>;
+  deleteSavingsPocket(uid: string, pocketId: string): Promise<void>;
   saveSavingsBucket(
     uid: string,
     bucketId: string,

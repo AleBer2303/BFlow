@@ -45,6 +45,10 @@ rules_version = '2';
 // 10. Collection: /users/{uid}/financialAccounts/{accountId} (ADR 0034)
 //    Tarjetas de crédito y cuentas débito. Los entries las referencian con accountId
 //    (y accountRole 'purchase' | 'payment' para gastos con tarjeta de crédito).
+// 11. Collection: /users/{uid}/savingsPockets/{pocketId} (ADR 0048)
+//    Cajitas con rendimiento dentro de una cuenta de ahorros o un fondo (parentType, parentId).
+//    Las reglas revisan el tipo y el tamaño de rates (1..60) y movements (0..500); el contenido
+//    de cada elemento lo valida Zod, porque las reglas no pueden recorrer listas.
 // ===============================================================
 
 service cloud.firestore {
@@ -400,6 +404,49 @@ service cloud.firestore {
         (!('debitKind' in data) ||
           data.debitKind == null ||
           (data.debitKind is string && data.debitKind in ['savings', 'checking'])) &&
+        isValidUpdatedAt(data);
+    }
+
+    // ADR 0048: cajita con rendimiento. Ni el saldo ni el rendimiento se guardan.
+    function isValidSavingsPocket(data, pocketId) {
+      return hasRequiredFields(data, [
+          'id',
+          'name',
+          'parentType',
+          'parentId',
+          'openedOn',
+          'openingBalance',
+          'rates',
+          'movements'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'id',
+          'name',
+          'parentType',
+          'parentId',
+          'openedOn',
+          'openingBalance',
+          'priorYield',
+          'rates',
+          'movements',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.id, 120) &&
+        data.id == pocketId &&
+        isNonEmptyString(data.name, 120) &&
+        data.parentType in ['account', 'bucket'] &&
+        isNonEmptyString(data.parentId, 120) &&
+        data.openedOn is string &&
+        isOptionalIsoDate(data, 'openedOn') &&
+        isNonNegativeInt(data.openingBalance) &&
+        (!('priorYield' in data) ||
+          data.priorYield == null ||
+          (isNonNegativeInt(data.priorYield) && data.priorYield <= data.openingBalance)) &&
+        data.rates is list &&
+        data.rates.size() >= 1 &&
+        data.rates.size() <= 60 &&
+        data.movements is list &&
+        data.movements.size() <= 500 &&
         isValidUpdatedAt(data);
     }
 
@@ -766,6 +813,15 @@ service cloud.firestore {
           isValidFinancialAccount(request.resource.data, accountId) &&
           request.resource.data.id == resource.data.id &&
           request.resource.data.type == resource.data.type;
+        allow delete: if isOwner(uid);
+      }
+
+      match /savingsPockets/{pocketId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidSavingsPocket(request.resource.data, pocketId);
+        allow update: if isOwner(uid) &&
+          isValidSavingsPocket(request.resource.data, pocketId) &&
+          request.resource.data.id == resource.data.id;
         allow delete: if isOwner(uid);
       }
 

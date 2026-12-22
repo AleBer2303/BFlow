@@ -48,6 +48,7 @@ import type {
   SaveProvisionItemInput,
 } from '../../budget/store/useBudgetStore';
 import { FinancialAccountCard } from '../../accounts/components/FinancialAccountCard';
+import { PocketsBreakdown } from '../../accounts/components/PocketsBreakdown';
 import { ProvisionItemForm, type EditableProvisionItem } from './ProvisionItemForm';
 import { EditSavingsBucketForm, type EditableSavingsBucket } from './SavingsBucketForms';
 import { SavingsForm } from './SavingsForm';
@@ -191,6 +192,11 @@ const SavingsBucketsList = React.memo(function SavingsBucketsList({
                 <AppText variant="micro" color={colors.semantic.income}>
                   {`+ Aportes pagados: ${formatAmount(savingsSummary.reserve.paidContributionsThisMonth)}`}
                 </AppText>
+                <PocketsBreakdown
+                  parentId={savingsSummary.reserve.bucketId}
+                  total={savingsSummary.reserve.currentBalance}
+                  pockets={savingsSummary.reserve.pockets}
+                />
               </View>
             </GlassSurface>
           ) : null}
@@ -228,6 +234,11 @@ const SavingsBucketsList = React.memo(function SavingsBucketsList({
                 <AppText variant="micro" color={colors.semantic.pending}>
                   {`Tras pendientes: ${formatAmount(savingsSummary.savings.projectedAfterPendingExpenses)}`}
                 </AppText>
+                <PocketsBreakdown
+                  parentId="savings"
+                  total={savingsSummary.savings.currentBalance}
+                  pockets={savingsSummary.savings.pockets}
+                />
               </View>
             </GlassSurface>
           ) : null}
@@ -251,6 +262,7 @@ const SavingsBucketsList = React.memo(function SavingsBucketsList({
               <AppText variant="micro" color={colors.text.secondary}>
                 {`Saldo anterior: ${formatAmount(cb.openingBalance)} · + Aportes pagados: ${formatAmount(cb.paidContributionsThisMonth)}`}
               </AppText>
+              <PocketsBreakdown parentId={cb.id} total={cb.currentBalance} pockets={cb.pockets} />
             </View>
             {renderBucketRowAction(cb.id, cb.name, cb.openingBalance)}
           </View>
@@ -556,6 +568,8 @@ export interface SavingsAndProvisionsViewProps {
   onCreateAccount?: (input: FinancialAccountInput) => void;
   onUpdateAccount?: (accountId: string, updates: FinancialAccountUpdates) => void;
   onDeleteAccount?: (accountId: string) => void;
+  /** "Cajitas" (ADR 0048), below the funds and accounts they belong to. */
+  pocketsSection?: React.ReactNode;
 }
 
 const NO_ACCOUNTS: readonly FinancialAccount[] = [];
@@ -581,6 +595,7 @@ export function SavingsAndProvisionsView({
   onCreateAccount,
   onUpdateAccount,
   onDeleteAccount,
+  pocketsSection,
 }: SavingsAndProvisionsViewProps): React.JSX.Element {
   const { colors, spacing, radius, minTouchTarget } = useBFlowTheme();
   const primaryAction = usePrimaryActionLook();
@@ -683,13 +698,31 @@ export function SavingsAndProvisionsView({
 
   const handleDeleteBucket = useCallback(
     (bucketId: string) => {
-      hapticService.trigger('warning');
-      onDeleteSavingsBucket?.(bucketId);
-      setActiveForm((prev) =>
-        prev?.kind === 'edit-bucket' && prev.bucket.id === bucketId ? null : prev
-      );
+      const removeBucket = () => {
+        hapticService.trigger('warning');
+        onDeleteSavingsBucket?.(bucketId);
+        setActiveForm((prev) =>
+          prev?.kind === 'edit-bucket' && prev.bucket.id === bucketId ? null : prev
+        );
+      };
+      const bucketWithPockets = [
+        savingsSummary.reserve,
+        savingsSummary.savings,
+        ...savingsSummary.customBuckets,
+      ].find((bucket) => bucket.bucketId === bucketId && bucket.pockets);
+      if (!bucketWithPockets) {
+        removeBucket();
+        return;
+      }
+      // The pockets and their history go with the fund (ADR 0048): worth a confirmation.
+      confirmDestructive({
+        title: 'Eliminar fondo de ahorro',
+        message: `¿Deseas eliminar "${bucketWithPockets.name}"? También se eliminarán sus cajitas y su historial.`,
+        confirmLabel: 'Eliminar',
+        onConfirm: removeBucket,
+      });
     },
-    [onDeleteSavingsBucket]
+    [onDeleteSavingsBucket, savingsSummary]
   );
 
   const handleOpenEditAccount = useCallback(
@@ -709,7 +742,11 @@ export function SavingsAndProvisionsView({
     (accountId: string, name: string) => {
       confirmDestructive({
         title: 'Eliminar cuenta de ahorros',
-        message: `¿Deseas eliminar "${name}"? Los movimientos vinculados se conservan, pero dejarán de sumar a esta cuenta.`,
+        message: `¿Deseas eliminar "${name}"? Los movimientos vinculados se conservan, pero dejarán de sumar a esta cuenta.${
+          savingsAccountsSummary?.accounts.find((a) => a.accountId === accountId)?.pockets
+            ? ' También se eliminarán sus cajitas y su historial.'
+            : ''
+        }`,
         confirmLabel: 'Eliminar',
         onConfirm: () => {
           onDeleteAccount?.(accountId);
@@ -719,7 +756,7 @@ export function SavingsAndProvisionsView({
         },
       });
     },
-    [onDeleteAccount]
+    [onDeleteAccount, savingsAccountsSummary]
   );
 
   const openProvisionForm = useCallback((item: EditableProvisionItem | null) => {
@@ -893,6 +930,8 @@ export function SavingsAndProvisionsView({
               onDelete={handleDeleteAccount}
             />
           ) : null}
+
+          {pocketsSection}
         </View>
 
         {/* Provisions & Target Goals Card (User-Configurable CRUD) */}

@@ -11,6 +11,7 @@ import {
   buildMonthlyHistory,
   formatMonthKeyLabelEs,
   formatMonthKeyShortLabelEs,
+  toAppIsoDate,
   type MonthlyHistoryPoint,
 } from '../../../domain';
 import { useTabStore } from './useTabStore';
@@ -43,6 +44,8 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
   const savingsBucketsByMonth = useTabStore((state) => state.savingsBucketsByMonth);
   const closedSnapshots = useTabStore((state) => state.closedSnapshots);
   const financialAccounts = useTabStore((state) => state.financialAccounts);
+  const savingsPockets = useTabStore((state) => state.savingsPockets);
+  const todayIso = toAppIsoDate();
 
   return useMemo(
     () =>
@@ -56,6 +59,8 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
         savingsBucketsByMonth,
         closedSnapshots,
         financialAccounts,
+        savingsPockets,
+        todayIso,
       }),
     [
       activeMonthKey,
@@ -67,6 +72,8 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
       savingsBucketsByMonth,
       closedSnapshots,
       financialAccounts,
+      savingsPockets,
+      todayIso,
     ]
   );
 }

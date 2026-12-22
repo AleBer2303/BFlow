@@ -9,6 +9,7 @@ import {
 } from '../../../../data/repositories/budgetRepository';
 import { toSlugId, type SavingsBucket } from '../../../../domain';
 import { executeOptimisticCloudWrite } from '../../../../platform/storage/offlineWriteQueue';
+import { withoutPocketsOf } from './createPocketsSlice';
 import {
   getBudgetRepository,
   getStoreInitialState,
@@ -165,6 +166,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
     const state = get();
     const previousSavings = state.savingsBucketsByMonth;
     const previousConcepts = state.concepts;
+    const previousPockets = state.savingsPockets;
 
     const nextSavingsByMonth: Record<string, SavingsBucket[]> = {};
     for (const [mk, list] of Object.entries(state.savingsBucketsByMonth)) {
@@ -183,6 +185,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
     set({
       concepts: nextConcepts,
       savingsBucketsByMonth: nextSavingsByMonth,
+      savingsPockets: withoutPocketsOf(state.savingsPockets, 'bucket', bucketId),
     });
     triggerWidgetSync(get());
 
@@ -204,6 +207,7 @@ export const createSavingsSlice: SliceCreator<SavingsSlice> = (set, get) => {
           set({
             concepts: previousConcepts,
             savingsBucketsByMonth: previousSavings,
+            savingsPockets: previousPockets,
           });
         },
         friendlyErrorMessage: 'No se pudo eliminar el bolsillo de ahorro en la nube.',

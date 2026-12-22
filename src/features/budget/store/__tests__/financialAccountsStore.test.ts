@@ -204,7 +204,7 @@ describe('store/accounts — credit cards and debit accounts (ADR 0034)', () => 
     expect(budget.netCashFlow).toBe(1_080_000 - 120_000);
   });
 
-  it('discounts a debit expense only from the account balance and preserves net cash flow on month close (ADR 0046)', async () => {
+  it('subtracts a savings account expense from its balance and from net cash flow, also on month close (ADR 0049)', async () => {
     const nomina = await createNomina();
     await useBudgetStore.getState().createCustomConceptAndMovement({
       monthKey: '2026-10',
@@ -233,12 +233,12 @@ describe('store/accounts — credit cards and debit accounts (ADR 0034)', () => 
       '2026-10',
       state.financialAccounts
     );
-    expect(budget.paidExpenses).toBe(2_920_000);
-    expect(budget.netCashFlow).toBe(1_080_000);
+    expect(budget.paidExpenses).toBe(2_920_000 + 250_000);
+    expect(budget.netCashFlow).toBe(1_080_000 - 250_000);
 
     await useBudgetStore.getState().closeCurrentMonth('2026-10-31T23:59:00.000Z');
     const snapshot = useBudgetStore.getState().closedSnapshots['2026-10'];
-    expect(snapshot?.budget.netCashFlow).toBe(1_080_000);
+    expect(snapshot?.budget.netCashFlow).toBe(1_080_000 - 250_000);
   });
 
   it('creates new movements as pending by default unless completedAt is provided, and inherits dueDate across months (ADR 0047)', async () => {

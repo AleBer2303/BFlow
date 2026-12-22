@@ -89,7 +89,7 @@ describe('SEC-04 repository account reset & deletion', () => {
     expect(deletedPaths).toContain(`users/${UID}/widgetSnapshots/current`);
   });
 
-  it('deleteAllUserCloudData deletes all 9 subcollections and users/{uid} using raw delete batches only', async () => {
+  it('deleteAllUserCloudData deletes all 10 subcollections and users/{uid} using raw delete batches only', async () => {
     const subcollections = [
       'concepts',
       'entries',
@@ -99,6 +99,7 @@ describe('SEC-04 repository account reset & deletion', () => {
       'provisionPlans',
       'monthSnapshots',
       'financialAccounts',
+      'savingsPockets',
       'widgetSnapshots',
     ];
     for (const sub of subcollections) {

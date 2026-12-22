@@ -6,7 +6,7 @@
 
 > **Notas de sustitución (comprobadas el 2026-11-27).** El modelo y el esquema que siguen son los de la Fase 0 y no se reescriben:
 > - El plan de provisiones vive en `provisionPlans/default`, no en `provisionPlans/moto_ideal`, y los nombres tomados del Excel ya no se guardan; los documentos antiguos se migran al leerlos ([ADR 0037](0037-remove-seed-account-and-neutral-stored-names.md)).
-> - El esquema tiene dos colecciones más bajo `users/{uid}/`: `financialAccounts` ([ADR 0034](0034-credit-cards-and-debit-accounts.md)) y `widgetSnapshots/current` ([ADR 0021](0021-home-screen-widgets-ios-android.md)).
+> - El esquema tiene tres colecciones más bajo `users/{uid}/`: `financialAccounts` ([ADR 0034](0034-credit-cards-and-debit-accounts.md)), `savingsPockets` ([ADR 0048](0048-savings-yield-pockets.md)) y `widgetSnapshots/current` ([ADR 0021](0021-home-screen-widgets-ios-android.md)).
 > - La carga de la cuenta y su presupuesto de lecturas cambiaron con la validación por `dataRevision` ([ADR 0018](0018-account-data-revision-and-cache-validation.md)) y la ventana de historial archivado ([ADR 0028](0028-archived-history-window-and-widget-sync-coalescing.md)).
 
 ---

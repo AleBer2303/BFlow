@@ -19,6 +19,7 @@ import type {
   FinancialAccountType,
   MonthEntry,
 } from '../models/types';
+import type { PocketParentTotals } from '../savings/savingsPockets';
 
 /** How a movement moves an account: `spent` (purchase / withdrawal) or `paid` (payment / deposit). */
 export type AccountMovementEffect = 'spent' | 'paid';
@@ -57,6 +58,8 @@ export interface FinancialAccountMonthSummary {
   nextStatementDate?: string;
   /** Credit: next payment due date (YYYY-MM-DD) from the reference date. */
   nextPaymentDueDate?: string;
+  /** Yield pockets inside the account (ADR 0048), set by `withPocketYieldInAccounts`. */
+  pockets?: PocketParentTotals;
 }
 
 export interface FinancialAccountsTotals {
@@ -122,15 +125,14 @@ function lookupFinancialAccount(
 
 /**
  * Whether `entry` enters the monthly cash flow and budget totals (`receivedIncome`,
- * `paidExpenses`, `pendingExpenses`, `netCashFlow`, `projectedNetFlow`; ADR 0046).
+ * `paidExpenses`, `pendingExpenses`, `netCashFlow`, `projectedNetFlow`; ADR 0046 and 0049).
  *
  * - Unlinked movements (or links to a deleted/unknown account) always affect cash flow.
  * - Credit card purchases (`expense` without `accountRole: 'payment'`) only reduce available
  *   credit and increase what is owed; payments to the card (`payment`) do leave cash flow.
  * - Credit card refunds/credits (`income` on a credit card) lower what is owed without adding
  *   to monthly income or cash flow.
- * - Debit/savings expenses come out of the account balance directly, not monthly cash flow;
- *   debit/savings incomes still count as received income and cash flow.
+ * - Every movement of a debit or savings account counts: that money really comes in or goes out.
  */
 export function entryAffectsMonthlyCashFlow(
   entry: Pick<MonthEntry, 'type' | 'accountId' | 'accountRole'>,
@@ -143,7 +145,7 @@ export function entryAffectsMonthlyCashFlow(
   if (account.type === 'credit') {
     return entry.type === 'expense' && entry.accountRole === 'payment';
   }
-  return entry.type === 'income';
+  return true;
 }
 
 /** Signed change of the stored balance (debit) or the amount owed (credit) for an effect. */

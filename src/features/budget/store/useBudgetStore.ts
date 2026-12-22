@@ -13,6 +13,7 @@
  * - createSavingsSlice: savings buckets, opening balances, savings linkages
  * - createProvisionsSlice: provisions plan, recurring funds, target goals
  * - createAccountsSlice: credit cards and debit accounts linked to movements (ADR 0034)
+ * - createPocketsSlice: yield pockets inside savings accounts and funds (ADR 0048)
  */
 
 import { create } from 'zustand';
@@ -22,6 +23,7 @@ import {
   createAuthSlice,
   createBudgetSlice,
   createDebtsSlice,
+  createPocketsSlice,
   createProvisionsSlice,
   createSavingsSlice,
   createSyncSlice,
@@ -40,6 +42,7 @@ export const useBudgetStore = create<BudgetStoreState>((set, get, store) => ({
   ...createSavingsSlice(set, get, store),
   ...createProvisionsSlice(set, get, store),
   ...createAccountsSlice(set, get, store),
+  ...createPocketsSlice(set, get, store),
 }));
 
 // Single trigger of the device cache save (OPT-02).

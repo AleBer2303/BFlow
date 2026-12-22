@@ -202,7 +202,7 @@ describe('platform/widgets — integración con el store', () => {
     expect(preview?.checklistTotal).toBe(12);
   });
 
-  it('excludes credit purchases, debit expenses and credit refunds from widget cash flow (ADR 0046)', () => {
+  it('excludes only credit purchases and refunds from widget cash flow (ADR 0046 and 0049)', () => {
     const base = goldenInput();
     const accounts = [
       {
@@ -282,11 +282,11 @@ describe('platform/widgets — integración con el store', () => {
       ],
     });
 
-    // Only the 100k payment to the credit card reduces the golden 1_080_000 net cash flow.
+    // The 180k debit expense and the 100k card payment reduce the golden 1_080_000 net cash flow.
     expect(snapshot.receivedIncome).toBe(4_000_000);
-    expect(snapshot.paidExpenses).toBe(3_020_000);
-    expect(snapshot.netCashFlow).toBe(980_000);
-    expect(snapshot.trend[snapshot.trend.length - 1]?.netCashFlow).toBe(980_000);
+    expect(snapshot.paidExpenses).toBe(3_200_000);
+    expect(snapshot.netCashFlow).toBe(800_000);
+    expect(snapshot.trend[snapshot.trend.length - 1]?.netCashFlow).toBe(800_000);
   });
 
   it('omite escrituras redundantes (R-19)', async () => {

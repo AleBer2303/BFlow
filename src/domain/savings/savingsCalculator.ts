@@ -19,6 +19,7 @@ import {
   SavingsBucket,
 } from '../models/types';
 import { sumMoneyIntegers } from '../money/money';
+import type { PocketParentTotals } from './savingsPockets';
 
 export interface ReserveBucketSummary {
   bucketId: string;
@@ -35,6 +36,8 @@ export interface ReserveBucketSummary {
     amount: number;
     status: 'pending' | 'completed';
   }>;
+  /** Yield pockets inside the fund (ADR 0048), set by `withPocketYieldInSavings`. */
+  pockets?: PocketParentTotals;
 }
 
 
@@ -46,6 +49,8 @@ export interface GeneralSavingsBucketSummary {
   currentBalance: number;
   projectedAfterPendingExpenses: number;
   projectedFullMonthBalance: number;
+  /** Yield pockets inside the fund (ADR 0048), set by `withPocketYieldInSavings`. */
+  pockets?: PocketParentTotals;
 }
 
 export interface CustomSavingsBucketSummary {
@@ -64,6 +69,8 @@ export interface CustomSavingsBucketSummary {
     amount: number;
     status: 'pending' | 'completed';
   }>;
+  /** Yield pockets inside the fund (ADR 0048), set by `withPocketYieldInSavings`. */
+  pockets?: PocketParentTotals;
 }
 
 export interface MonthlySavingsSummary {

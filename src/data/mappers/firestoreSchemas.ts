@@ -7,9 +7,14 @@
  */
 
 import { z } from 'zod';
-import { MAX_HORIZON_MONTHS } from '../../domain/date/monthKey';
+import { isValidIsoDate, MAX_HORIZON_MONTHS } from '../../domain/date/monthKey';
 import { MAX_SINGLE_MONEY_AMOUNT } from '../../domain/money/money';
 import { MAX_SKIPPED_MONTH_KEYS } from '../../domain/checklist/checklist';
+import {
+  isValidPocketRate,
+  MAX_POCKET_MOVEMENTS,
+  MAX_POCKET_RATES,
+} from '../../domain/savings/savingsPockets';
 import {
   migrateRawConcept,
   migrateRawMonthSnapshot,
@@ -28,6 +33,7 @@ import type {
   ProvisionItemSpec,
   ProvisionPlan,
   SavingsBucket,
+  SavingsPocket,
 } from '../../domain/models/types';
 
 export const nonNegativeIntSchema = z
@@ -162,6 +168,47 @@ export const financialAccountSchema: z.ZodType<FinancialAccount> = z.object({
   monthlyInterestRate: z.number().min(0).max(100).optional(),
   debitKind: z.enum(['savings', 'checking']).optional(),
 });
+
+const isoDateSchema = z
+  .string()
+  .refine((value) => isValidIsoDate(value), 'must be a real YYYY-MM-DD date');
+
+/** ADR 0048: the rules check the lists' size and Zod every element. */
+export const savingsPocketSchema: z.ZodType<SavingsPocket> = z
+  .object({
+    id: z.string().min(1).max(120),
+    name: z.string().min(1).max(120),
+    parentType: z.enum(['account', 'bucket']),
+    parentId: z.string().min(1).max(120),
+    openedOn: isoDateSchema,
+    openingBalance: nonNegativeIntSchema,
+    priorYield: nonNegativeIntSchema.optional(),
+    rates: z
+      .array(
+        z
+          .object({
+            fromDate: isoDateSchema,
+            rate: z.number(),
+            period: z.enum(['annual', 'monthly']),
+          })
+          .refine((value) => isValidPocketRate(value.rate), 'rate out of range')
+      )
+      .min(1)
+      .max(MAX_POCKET_RATES),
+    movements: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(120),
+          kind: z.enum(['deposit', 'withdrawal', 'balance_check']),
+          date: isoDateSchema,
+          amount: nonNegativeIntSchema,
+        })
+      )
+      .max(MAX_POCKET_MOVEMENTS),
+  })
+  .refine((pocket) => (pocket.priorYield ?? 0) <= pocket.openingBalance, {
+    message: 'priorYield is part of openingBalance',
+  });
 
 export const debtSchema: z.ZodType<Debt> = z.object({
   id: z.string().min(1).max(120),
@@ -364,6 +411,15 @@ export function serializeFinancialAccountForFirestore(
 
 export function parseFinancialAccountFromFirestore(raw: unknown): FinancialAccount {
   return financialAccountSchema.parse(raw);
+}
+
+export function serializeSavingsPocketForFirestore(pocket: SavingsPocket): Record<string, unknown> {
+  const validated = savingsPocketSchema.parse(pocket);
+  return stripUndefinedFields({ ...validated }) as Record<string, unknown>;
+}
+
+export function parseSavingsPocketFromFirestore(raw: unknown): SavingsPocket {
+  return savingsPocketSchema.parse(raw);
 }
 
 export function serializeDebtPaymentForFirestore(payment: DebtPayment): Record<string, unknown> {

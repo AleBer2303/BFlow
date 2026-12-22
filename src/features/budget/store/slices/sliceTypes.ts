@@ -34,6 +34,11 @@ import {
   type ProvisionItemSpec,
   type RegisterOrCompleteMovementInput,
   type SavingsBucket,
+  type SavingsPocket,
+  type SavingsPocketIssue,
+  type SavingsPocketMovementKind,
+  type SavingsPocketParentType,
+  type SavingsPocketRatePeriod,
 } from '../../../../domain';
 import {
   DEMO_USER,
@@ -118,6 +123,28 @@ export interface FinancialAccountInput {
 
 /** Same fields without the type, which never changes once the account exists. */
 export type FinancialAccountUpdates = Omit<FinancialAccountInput, 'type'>;
+
+/** Fields of a yield pocket entered in the Savings form (ADR 0048). */
+export interface SavingsPocketInput {
+  name: string;
+  parentType: SavingsPocketParentType;
+  parentId: string;
+  openedOn: string;
+  openingBalance: number;
+  priorYield?: number;
+  rate: number;
+  ratePeriod: SavingsPocketRatePeriod;
+  /** Editing: day the new rate starts; ignored when the rate did not change. */
+  rateFromDate?: string;
+}
+
+export interface SavingsPocketMovementInput {
+  /** Movement being edited; without it a new one is added. */
+  id?: string;
+  kind: SavingsPocketMovementKind;
+  date: string;
+  amount: number;
+}
 
 export interface SaveProvisionItemInput {
   id?: string;
@@ -347,6 +374,23 @@ export interface AccountsSlice {
   deleteFinancialAccount: (accountId: string) => Promise<void>;
 }
 
+/**
+ * Every action returns the problem that kept it from being applied, or null once the change is in
+ * the store: a form shows it without knowing the rules of a pocket.
+ */
+export interface PocketsSlice {
+  savingsPockets: SavingsPocket[];
+
+  createSavingsPocket: (input: SavingsPocketInput) => SavingsPocketIssue | null;
+  updateSavingsPocket: (pocketId: string, input: SavingsPocketInput) => SavingsPocketIssue | null;
+  saveSavingsPocketMovement: (
+    pocketId: string,
+    input: SavingsPocketMovementInput
+  ) => SavingsPocketIssue | null;
+  deleteSavingsPocketMovement: (pocketId: string, movementId: string) => SavingsPocketIssue | null;
+  deleteSavingsPocket: (pocketId: string) => Promise<void>;
+}
+
 export interface ProvisionsSlice {
   provisionPlan: ProvisionPlan;
 
@@ -360,7 +404,8 @@ export type BudgetStoreState = AuthSlice &
   DebtsSlice &
   SavingsSlice &
   ProvisionsSlice &
-  AccountsSlice;
+  AccountsSlice &
+  PocketsSlice;
 
 export type SliceCreator<T> = StateCreator<BudgetStoreState, [], [], T>;
 
@@ -503,6 +548,7 @@ function runWidgetSync(state: BudgetStoreState): Promise<WidgetSyncResult> {
       savingsBucketsByMonth: state.savingsBucketsByMonth,
       closedSnapshots: state.closedSnapshots,
       financialAccounts: state.financialAccounts,
+      savingsPockets: state.savingsPockets,
       amountsHidden: readAmountsHiddenPreference(),
     });
     // Otros dispositivos ven el cambio en sus widgets sin abrir la app (ADR 0021). Mientras se
@@ -557,6 +603,7 @@ export function buildCleanEmptyWorkspaceState(authUser: BFlowAuthUser | null) {
     provisionPlan: { ...EMPTY_PROVISION_PLAN, items: [] },
     closedSnapshots: {} as Record<string, MonthSnapshot>,
     financialAccounts: [] as FinancialAccount[],
+    savingsPockets: [] as SavingsPocket[],
     authUser,
     syncMessage: '',
     isSyncing: false,
@@ -590,6 +637,7 @@ export function buildHydratedWorkspaceState(
     provisionPlan: account.provisionPlan,
     closedSnapshots: account.closedSnapshots,
     financialAccounts: account.financialAccounts ?? [],
+    savingsPockets: account.savingsPockets ?? [],
     authUser: hydratedUser,
     syncMessage: '',
     isSyncing: false,
@@ -624,6 +672,7 @@ export function buildSampleWorkspaceState(authUser: BFlowAuthUser | null) {
     provisionPlan: sample.provisionPlan,
     closedSnapshots: {} as Record<string, MonthSnapshot>,
     financialAccounts: [] as FinancialAccount[],
+    savingsPockets: [] as SavingsPocket[],
     authUser,
     syncMessage: '',
     isSyncing: false,

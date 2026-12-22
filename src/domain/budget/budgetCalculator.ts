@@ -37,9 +37,9 @@ function computeGroupBreakdown(entries: readonly MonthEntry[]): GroupBudgetBreak
  * - `projectedNetFlow` = `plannedIncome - plannedExpenses`.
  * - `expensesByGroup`: the same split for fixed and variable expenses.
  *
- * When `financialAccounts` are provided (ADR 0046), movements that only move a card or bank
- * account (credit card purchases/refunds, debit/savings expenses) are excluded from budget
- * totals and projections, while credit card payments and debit/savings incomes remain included.
+ * When `financialAccounts` are provided (ADR 0046 and 0049), credit card purchases and refunds
+ * are excluded from budget totals and projections. Payments to the card and every movement of a
+ * debit or savings account remain included.
  * The parity with the original spreadsheet is checked by `domain/__tests__/golden-october-2026.test.ts`.
  */
 export function calculateMonthlyBudgetSummary(

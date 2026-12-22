@@ -16,9 +16,11 @@ import type {
   FinancialAccount,
   MonthEntry,
   MonthlyBudgetSummary,
+  SavingsPocket,
 } from '../models/types';
 import { assertSafeMoneyInteger } from '../money/money';
 import type { MonthlySavingsSummary } from '../savings/savingsCalculator';
+import { addDaysToIsoDate, calculatePocketYieldUntil } from '../savings/savingsPockets';
 
 export type MonthlyCurveMetricId = 'flow' | 'income' | 'expenses' | 'savings' | 'debt';
 
@@ -41,6 +43,8 @@ export interface MonthlyCurveInput {
   savings: MonthlySavingsSummary;
   debts: Pick<DebtSummaryResult, 'totalRemainingDebt'>;
   financialAccounts?: readonly FinancialAccount[];
+  /** Yield pockets (ADR 0048); `savings` must already include their yield. */
+  savingsPockets?: readonly SavingsPocket[];
 }
 
 export interface MonthlyCurveSeries {
@@ -183,6 +187,32 @@ function sumPendingDebtInstallments(
   }, 0);
 }
 
+/** Yield of the pockets inside funds, credited day by day, so the savings series grows with it. */
+function addPocketYieldDeltas(
+  deltas: number[],
+  input: MonthlyCurveInput,
+  cutoffDay: number
+): void {
+  const { savings, monthKey, todayIso } = input;
+  const bucketIds = new Set([
+    ...(savings.hasReserveBucket ? [savings.reserve.bucketId] : []),
+    ...(savings.hasSavingsBucket ? ['savings'] : []),
+    ...savings.customBuckets.map((bucket) => bucket.bucketId),
+  ]);
+  for (const pocket of input.savingsPockets ?? []) {
+    if (pocket.parentType !== 'bucket' || !bucketIds.has(pocket.parentId)) continue;
+    let previousYield: number | null = null;
+    for (let day = 0; day <= cutoffDay; day += 1) {
+      const date = addDaysToIsoDate(`${monthKey}-01`, day - 1);
+      const dayYield = calculatePocketYieldUntil(pocket, date < todayIso ? date : todayIso);
+      if (previousYield !== null && dayYield !== previousYield) {
+        addDelta(deltas, day, dayYield - previousYield);
+      }
+      previousYield = dayYield;
+    }
+  }
+}
+
 export function buildMonthlyCurve(input: MonthlyCurveInput): MonthlyCurve {
   const {
     monthKey,
@@ -233,6 +263,8 @@ export function buildMonthlyCurve(input: MonthlyCurveInput): MonthlyCurve {
       addDelta(savingsDeltas, day, savingsDelta);
     }
   }
+
+  addPocketYieldDeltas(savingsDeltas, input, cutoffDay);
 
   for (const payment of debtPayments) {
     const entry = completedById.get(payment.entryId);

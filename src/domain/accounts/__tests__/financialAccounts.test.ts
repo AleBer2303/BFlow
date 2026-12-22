@@ -362,7 +362,7 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
     });
   });
 
-  describe('entryAffectsMonthlyCashFlow and budget isolation (ADR 0046)', () => {
+  describe('entryAffectsMonthlyCashFlow and budget totals (ADR 0046 and 0049)', () => {
     const CHECKING: FinancialAccount = {
       id: 'acc_checking',
       type: 'debit',
@@ -384,8 +384,8 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
         [{ type: 'expense', accountId: VISA.id }, false],
         [{ type: 'expense', accountId: VISA.id, accountRole: 'payment' }, true],
         [{ type: 'income', accountId: VISA.id }, false],
-        [{ type: 'expense', accountId: NOMINA.id }, false],
-        [{ type: 'expense', accountId: CHECKING.id }, false],
+        [{ type: 'expense', accountId: NOMINA.id }, true],
+        [{ type: 'expense', accountId: CHECKING.id }, true],
         [{ type: 'income', accountId: NOMINA.id }, true],
         [{ type: 'income', accountId: CHECKING.id }, true],
       ];
@@ -398,7 +398,7 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
       expect(entryAffectsMonthlyCashFlow(entry({ accountId: VISA.id }))).toBe(true);
     });
 
-    it('keeps credit purchases, debit expenses and credit refunds out of cash flow, projections and close', () => {
+    it('keeps only credit purchases and refunds out of cash flow, projections and close', () => {
       const entries: MonthEntry[] = [
         entry({ type: 'income', group: 'fixed', plannedAmount: 4_000_000, actualAmount: 4_000_000 }),
         entry({
@@ -475,11 +475,11 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
       const budget = calculateMonthlyBudgetSummary(entries, '2026-10', accounts);
       expect(budget.receivedIncome).toBe(4_500_000);
       expect(budget.plannedIncome).toBe(4_500_000);
-      expect(budget.paidExpenses).toBe(1_120_000);
-      expect(budget.pendingExpenses).toBe(100_000);
-      expect(budget.plannedExpenses).toBe(1_220_000);
-      expect(budget.netCashFlow).toBe(3_380_000);
-      expect(budget.projectedNetFlow).toBe(3_280_000);
+      expect(budget.paidExpenses).toBe(1_470_000);
+      expect(budget.pendingExpenses).toBe(160_000);
+      expect(budget.plannedExpenses).toBe(1_630_000);
+      expect(budget.netCashFlow).toBe(3_030_000);
+      expect(budget.projectedNetFlow).toBe(2_870_000);
 
       // Accounts themselves still reflect every linked completed movement accurately.
       const accountsSummary = calculateFinancialAccountsSummary(accounts, entries, '2026-10');
@@ -514,8 +514,8 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
         budget,
         '2026-10'
       );
-      expect(savings.savings.currentBalance).toBe(4_380_000);
-      expect(savings.savings.projectedAfterPendingExpenses).toBe(4_280_000);
+      expect(savings.savings.currentBalance).toBe(4_030_000);
+      expect(savings.savings.projectedAfterPendingExpenses).toBe(3_870_000);
 
       const closed = closeMonthAndRollover({
         closingMonthKey: '2026-10',
@@ -526,9 +526,9 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
         savingsBuckets: [{ id: 'savings', name: 'Ahorros', openingBalance: 1_000_000 }],
         financialAccounts: accounts,
       });
-      expect(closed.snapshot.budget.netCashFlow).toBe(3_380_000);
-      expect(closed.snapshot.closingSavings.savingsClosingBalance).toBe(4_380_000);
-      expect(closed.nextMonthSavingsBuckets[0]?.openingBalance).toBe(4_380_000);
+      expect(closed.snapshot.budget.netCashFlow).toBe(3_030_000);
+      expect(closed.snapshot.closingSavings.savingsClosingBalance).toBe(4_030_000);
+      expect(closed.nextMonthSavingsBuckets[0]?.openingBalance).toBe(4_030_000);
     });
   });
 });

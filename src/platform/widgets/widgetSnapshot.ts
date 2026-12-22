@@ -14,6 +14,7 @@ import {
   type MonthEntry,
   type MonthSnapshot,
   type SavingsBucket,
+  type SavingsPocket,
 } from '../../domain';
 
 /**
@@ -189,6 +190,8 @@ export interface BuildWidgetSnapshotInput {
   savingsBucketsByMonth: Readonly<Record<string, readonly SavingsBucket[]>>;
   closedSnapshots: Readonly<Record<string, MonthSnapshot>>;
   financialAccounts?: readonly FinancialAccount[];
+  /** Cajitas (ADR 0048): su rendimiento suma al saldo de los fondos. */
+  savingsPockets?: readonly SavingsPocket[];
   updatedAtIso?: string;
   currencySymbol?: string;
   thousandsSeparator?: string;
@@ -269,6 +272,7 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
     savingsBucketsByMonth: input.savingsBucketsByMonth,
     closedSnapshots: input.closedSnapshots,
     financialAccounts: input.financialAccounts,
+    savingsPockets: input.savingsPockets,
     maxMonths: WIDGET_MAX_TREND_POINTS,
   });
   const current = history[history.length - 1];

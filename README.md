@@ -79,6 +79,7 @@ graph TD
   - **Saldo en Vivo:** Apertura del mes más el flujo neto del mes.
   - **Saldo Proyectado tras Pendientes:** Saldo en vivo menos los gastos pendientes, para no contar con liquidez ya comprometida.
 - **Fondo de Reserva y fondos propios:** Acumulan automáticamente los aportes vinculados que ya están pagados.
+- **Cajitas con rendimiento:** Parte del dinero de una cuenta de ahorros o un fondo, con su tasa. Muestran lo que ganan al día, en el mes y en total; el rendimiento suma al saldo de ahorros sin cambiar el Flujo Neto ([ADR 0048](docs/decisions/0048-savings-yield-pockets.md)).
 
 ### 4. Provisiones y Metas
 - **Provisiones recurrentes:** Gastos periódicos (seguros, impuestos, mantenimiento…) convertidos a cuota mensual con redondeo hacia arriba en enteros COP (`Math.ceil(costo / meses)`).
@@ -184,6 +185,7 @@ users/{uid}
 ├── debts/{debtId}                # Deudas registradas
 ├── debtPayments/{paymentId}      # Abonos aplicados a cada crédito
 ├── savingsBuckets/{bucketId}     # Fondos de ahorro (reserva, ahorros y los propios)
+├── savingsPockets/{pocketId}     # Cajitas con rendimiento dentro de una cuenta o un fondo (ADR 0048)
 ├── provisionPlans/{planId}       # Plan IDEAL de provisiones y metas
 └── monthSnapshots/{monthKey}     # Cierres mensuales inmutables
 ```

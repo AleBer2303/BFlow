@@ -358,7 +358,7 @@ describe('accountHydration (Fase 4, CC-01; ADR 0037)', () => {
       expect(chain.savingsBucketsByMonth['2026-11']?.every((b) => b.monthKey === '2026-11')).toBe(true);
     });
 
-    it('isolates credit purchases and debit expenses when chaining savings into the next month (ADR 0046)', () => {
+    it('leaves out credit purchases and subtracts debit expenses when chaining savings (ADR 0046 and 0049)', () => {
       const accounts = [
         {
           id: 'acc_visa',
@@ -429,7 +429,8 @@ describe('accountHydration (Fase 4, CC-01; ADR 0037)', () => {
         financialAccounts: accounts,
       });
       const novSavings = chain.savingsBucketsByMonth['2026-11']?.find((b) => b.id === 'savings');
-      expect(novSavings?.openingBalance).toBe(1_500_000);
+      // 500k opening + 1M income - 250k debit expense; the 400k card purchase does not count.
+      expect(novSavings?.openingBalance).toBe(1_250_000);
     });
 
     it('honors a direct edit of the debt in the month', () => {

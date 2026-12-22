@@ -16,9 +16,12 @@ import {
   calculateFinancialAccountsSummary,
   calculateMonthlyBudgetSummary,
   calculateMonthlySavingsSummary,
+  calculatePocketTotalsByParent,
   calculateProvisionPlanSummary,
   filterFinancialAccountsByScope,
   toAppIsoDate,
+  withPocketYieldInAccounts,
+  withPocketYieldInSavings,
   type ChecklistProgress,
   type Debt,
   type FinancialAccount,
@@ -94,9 +97,15 @@ export function useSavingsSummary(budget: MonthlyBudgetSummary): MonthlySavingsS
   const concepts = useTabStore((state) => state.concepts);
   const entries = useTabStore((state) => state.entries);
   const buckets = useActiveSavingsBuckets();
+  const savingsPockets = useTabStore((state) => state.savingsPockets);
+  const todayIso = toAppIsoDate();
   return useMemo(
-    () => calculateMonthlySavingsSummary(buckets, concepts, entries, budget, monthKey),
-    [buckets, concepts, entries, budget, monthKey]
+    () =>
+      withPocketYieldInSavings(
+        calculateMonthlySavingsSummary(buckets, concepts, entries, budget, monthKey),
+        calculatePocketTotalsByParent(savingsPockets, 'bucket', monthKey, todayIso)
+      ),
+    [buckets, concepts, entries, budget, monthKey, savingsPockets, todayIso]
   );
 }
 
@@ -122,12 +131,14 @@ export function useMonthlyCurve(
   const concepts = useTabStore((state) => state.concepts);
   const entries = useTabStore((state) => state.entries);
   const financialAccounts = useTabStore((state) => state.financialAccounts);
+  const savingsPockets = useTabStore((state) => state.savingsPockets);
+  const todayIso = toAppIsoDate();
   const payments = useActiveDebtPayments();
   return useMemo(
     () =>
       buildMonthlyCurve({
         monthKey,
-        todayIso: toAppIsoDate(),
+        todayIso,
         entries,
         concepts,
         debtPayments: payments,
@@ -135,8 +146,20 @@ export function useMonthlyCurve(
         savings,
         debts,
         financialAccounts,
+        savingsPockets,
       }),
-    [monthKey, entries, concepts, payments, budget, savings, debts, financialAccounts]
+    [
+      monthKey,
+      todayIso,
+      entries,
+      concepts,
+      payments,
+      budget,
+      savings,
+      debts,
+      financialAccounts,
+      savingsPockets,
+    ]
   );
 }
 
@@ -162,8 +185,14 @@ export function useFinancialAccountsSummary(
   const monthKey = useActiveMonthKey();
   const entries = useTabStore((state) => state.entries);
   const accounts = useFinancialAccounts(scope);
+  const savingsPockets = useTabStore((state) => state.savingsPockets);
+  const todayIso = toAppIsoDate();
   return useMemo(
-    () => calculateFinancialAccountsSummary(accounts, entries, monthKey, toAppIsoDate()),
-    [accounts, entries, monthKey]
+    () =>
+      withPocketYieldInAccounts(
+        calculateFinancialAccountsSummary(accounts, entries, monthKey, todayIso),
+        calculatePocketTotalsByParent(savingsPockets, 'account', monthKey, todayIso)
+      ),
+    [accounts, entries, monthKey, savingsPockets, todayIso]
   );
 }

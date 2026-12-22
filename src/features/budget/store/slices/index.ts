@@ -12,3 +12,4 @@ export * from './createDebtsSlice';
 export * from './createSavingsSlice';
 export * from './createProvisionsSlice';
 export * from './createAccountsSlice';
+export * from './createPocketsSlice';

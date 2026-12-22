@@ -434,7 +434,7 @@ describe('buildExpenseDistribution', () => {
     expect(() => buildExpenseDistribution([], '2026-10', 0)).toThrow(RangeError);
   });
 
-  it('excludes credit purchases and debit expenses from distribution and history (ADR 0046)', () => {
+  it('excludes only credit purchases from distribution and history (ADR 0046 and 0049)', () => {
     const accounts = [
       {
         id: 'acc_visa',
@@ -521,8 +521,8 @@ describe('buildExpenseDistribution', () => {
     const budget = calculateMonthlyBudgetSummary(entries, '2026-10', accounts);
     const distribution = buildExpenseDistribution(entries, '2026-10', 5, accounts);
     expect(distribution.total).toBe(budget.paidExpenses + budget.pendingExpenses);
-    expect(distribution.total).toBe(900_000);
-    expect(distribution.slices.map((s) => s.label)).toEqual(['Arriendo', 'Pago Visa']);
+    expect(distribution.total).toBe(1_050_000);
+    expect(distribution.slices.map((s) => s.label)).toEqual(['Arriendo', 'Mercado', 'Pago Visa']);
 
     const [point] = buildMonthlyHistory(
       sampleMonthInput({
@@ -532,8 +532,8 @@ describe('buildExpenseDistribution', () => {
     );
     expect(point).toMatchObject({
       receivedIncome: 2_000_000,
-      paidExpenses: 900_000,
-      netCashFlow: 1_100_000,
+      paidExpenses: 1_050_000,
+      netCashFlow: 950_000,
     });
   });
 

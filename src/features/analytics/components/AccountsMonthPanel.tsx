@@ -133,7 +133,9 @@ function AccountFlowRow({
       <AppText variant="micro" color={colors.text.secondary}>
         {isCredit
           ? `Gastado ${formatAmount(account.spentThisMonth)} · Pagado ${formatAmount(account.paidThisMonth)} · Pendiente ${formatAmount(account.closingBalance)}`
-          : `Salidas ${formatAmount(account.spentThisMonth)} · Entradas ${formatAmount(account.paidThisMonth)} · Saldo ${formatAmount(account.closingBalance)}`}
+          : `Salidas ${formatAmount(account.spentThisMonth)} · Entradas ${formatAmount(account.paidThisMonth)}${
+              account.pockets ? ` · Rendimientos ${formatAmount(account.pockets.yieldThisMonth)}` : ''
+            } · Saldo ${formatAmount(account.closingBalance)}`}
       </AppText>
     </View>
   );

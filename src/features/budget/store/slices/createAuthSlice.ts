@@ -510,6 +510,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       provisionPlan: state.provisionPlan,
       closedSnapshots: state.closedSnapshots,
       financialAccounts: state.financialAccounts,
+      savingsPockets: state.savingsPockets,
       needsOnboarding: state.needsOnboarding,
     };
 
@@ -533,6 +534,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       provisionPlan: provisionPlan,
       closedSnapshots: {},
       financialAccounts,
+      savingsPockets: [],
       isAccountHydrated: true,
       needsOnboarding: false,
       ...(updatedUser ? { authUser: updatedUser } : {}),
@@ -577,6 +579,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       provisionPlan: state.provisionPlan,
       closedSnapshots: state.closedSnapshots,
       financialAccounts: state.financialAccounts,
+      savingsPockets: state.savingsPockets,
       needsOnboarding: state.needsOnboarding,
     };
 
@@ -610,6 +613,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       provisionPlan: { ...EMPTY_PROVISION_PLAN, items: [] },
       closedSnapshots: {},
       financialAccounts: [],
+      savingsPockets: [],
       isAccountHydrated: true,
       needsOnboarding: true,
       ...(updatedUser ? { authUser: updatedUser } : {}),

@@ -19,6 +19,7 @@ import type {
   Debt,
   DebtPayment,
   FinancialAccount,
+  SavingsPocket,
   ProvisionPlan,
   MonthEntry,
   MonthSnapshot,
@@ -53,6 +54,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
   private provisionPlan: ProvisionPlan;
   private snapshots = new Map<string, MonthSnapshot>();
   private financialAccounts = new Map<string, FinancialAccount>();
+  private savingsPockets = new Map<string, SavingsPocket>();
   private resetUsers = new Set<string>();
   private onboardedUsers = new Set<string>();
   private activeMonthByUser = new Map<string, string>();
@@ -213,6 +215,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
       provisionPlan: this.provisionPlan,
       closedSnapshots,
       financialAccounts: Array.from(this.financialAccounts.values()).map((a) => ({ ...a })),
+      savingsPockets: Array.from(this.savingsPockets.values()).map((p) => ({ ...p })),
       needsOnboarding,
     };
   }
@@ -526,6 +529,24 @@ export class InMemoryBudgetRepository implements BudgetRepository {
 
   async deleteFinancialAccount(_uid: string, accountId: string): Promise<void> {
     this.financialAccounts.delete(accountId);
+    this.deletePocketsOf('account', accountId);
+  }
+
+  async saveSavingsPocket(_uid: string, pocket: SavingsPocket): Promise<void> {
+    this.savingsPockets.set(pocket.id, { ...pocket });
+  }
+
+  async deleteSavingsPocket(_uid: string, pocketId: string): Promise<void> {
+    this.savingsPockets.delete(pocketId);
+  }
+
+  /** ADR 0048: same cascade as Firestore. */
+  private deletePocketsOf(parentType: SavingsPocket['parentType'], parentId: string): void {
+    for (const [id, pocket] of this.savingsPockets.entries()) {
+      if (pocket.parentType === parentType && pocket.parentId === parentId) {
+        this.savingsPockets.delete(id);
+      }
+    }
   }
 
   async saveSavingsBucket(
@@ -570,6 +591,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
         list.filter((b) => b.id !== bucketId)
       );
     }
+    this.deletePocketsOf('bucket', bucketId);
     // ADR 0035: same cascade as Firestore.
     for (const [id, concept] of this.concepts.entries()) {
       if (concept.savingsContribution?.bucketId !== bucketId) continue;
@@ -597,6 +619,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
     this.savingsBucketsByMonth.clear();
     this.snapshots.clear();
     this.financialAccounts.clear();
+    this.savingsPockets.clear();
 
     for (const a of payload.financialAccounts ?? []) {
       this.financialAccounts.set(a.id, { ...a });
@@ -649,6 +672,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
     this.savingsBucketsByMonth.clear();
     this.snapshots.clear();
     this.financialAccounts.clear();
+    this.savingsPockets.clear();
     this.provisionPlan = { ...EMPTY_PROVISION_PLAN, items: [] };
     this.onboardedUsers.delete(uid);
     this.resetUsers.add(uid);
@@ -664,6 +688,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
     this.savingsBucketsByMonth.clear();
     this.snapshots.clear();
     this.financialAccounts.clear();
+    this.savingsPockets.clear();
     this.provisionPlan = { ...EMPTY_PROVISION_PLAN, items: [] };
     this.onboardedUsers.delete(uid);
     this.resetUsers.delete(uid);

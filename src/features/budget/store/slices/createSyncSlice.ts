@@ -91,6 +91,7 @@ export const createSyncSlice: SliceCreator<SyncSlice> = (set, get) => {
       provisionPlan: payload.provisionPlan,
       closedSnapshots: payload.closedSnapshots,
       financialAccounts: payload.financialAccounts ?? [],
+      savingsPockets: payload.savingsPockets ?? [],
       isAccountHydrated: true,
       needsOnboarding: payload.needsOnboarding ?? false,
       ...(updatedUser ? { authUser: updatedUser } : {}),

@@ -353,6 +353,11 @@ Fallback arquitectural idéntico visualmente mediante `expo-blur`:
    - **Tarjetas** (`FinancialAccountCard`, sección «Tarjetas y cuentas» bajo las obligaciones de Deudas y «Cuentas de ahorro» en Ahorros): una `GlassSurface` por cuenta, con el monto en `title1`. El crédito lleva una barra de uso del cupo (`ProgressFill` en `semantic.savings`) y las fechas de corte y de pago en `caption`. Un saldo débito negativo se pinta en `semantic.expense` («Saldo en sobregiro»). Editar y Eliminar reutilizan los modos globales de la pestaña.
    - **Movimientos:** en «Más opciones», `AdaptiveSelectField` para elegir la tarjeta o cuenta. En un gasto con tarjeta de crédito aparece además el par **Compra con la tarjeta / Pago a la tarjeta**. La fila del checklist muestra la cuenta como `StatusBadge` (`savings` o `provisions`).
    - **Cierre** (`AccountsMonthPanel`): baldosas como las del cierre de mes (gastado `expense`, pagado `income`, pendiente `debt`, saldo `provisions`), una frase sobre si la deuda en tarjetas subió o bajó, y una fila por cuenta con dos barras finas: gastado (`semantic.expense`) y pagado (`semantic.income`), con leyenda para que el dato no dependa del color.
+8. **Cajitas con rendimiento** ([ADR 0048](docs/decisions/0048-savings-yield-pockets.md)), en Ahorros, debajo de los fondos y las cuentas:
+   - **Tarjeta** (`SavingsPocketCard`): saldo en `title2` y `semantic.savings`, tasa en un `StatusBadge` y tres baldosas en `semantic.income`: «Gana al día», «Este mes» y «Acumulado».
+   - **Agregar / Retirar / Ajustar saldo:** el formulario se abre dentro de la tarjeta con `RevealDown`, y solo hay uno abierto a la vez. Se tiñe de `savings`, `provisions` o `income`.
+   - **Ver historial:** `BarChart` de rendimientos por día o por mes, con el acumulado en la nota, y los movimientos con los modos Editar / Eliminar compactos.
+   - **Fondo o cuenta** (`PocketsBreakdown`): una línea en `micro` con lo disponible y lo que está en cajitas, y otra con los rendimientos.
 
 ---
 

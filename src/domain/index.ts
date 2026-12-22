@@ -6,6 +6,7 @@ export * from './budget/budgetCalculator';
 export * from './debts/debtCalculator';
 export * from './debts/interestRates';
 export * from './savings/savingsCalculator';
+export * from './savings/savingsPockets';
 export * from './provisions/provisionCalculator';
 export * from './month-close/monthClose';
 export * from './overview/monthlyCurve';

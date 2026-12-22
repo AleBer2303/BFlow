@@ -152,6 +152,52 @@ export interface SavingsBucket {
   monthKey?: string;
 }
 
+export type SavingsPocketParentType = 'account' | 'bucket';
+export type SavingsPocketRatePeriod = 'annual' | 'monthly';
+export type SavingsPocketMovementKind = 'deposit' | 'withdrawal' | 'balance_check';
+
+/** Effective rate of a pocket, in percent, in force from `fromDate` until the next one. */
+export interface SavingsPocketRate {
+  /** `YYYY-MM-DD`. */
+  fromDate: string;
+  rate: number;
+  /** `annual`: effective annual (E.A.). `monthly`: effective monthly. */
+  period: SavingsPocketRatePeriod;
+}
+
+export interface SavingsPocketMovement {
+  id: string;
+  kind: SavingsPocketMovementKind;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /**
+   * `deposit` / `withdrawal`: money moved from or back to the parent. `balance_check`: the real
+   * balance the bank shows; the difference with the calculated one is counted as yield.
+   */
+  amount: number;
+}
+
+/**
+ * Yield pocket ("cajita", ADR 0048): part of the money of a savings account or fund, set apart
+ * at a rate. Neither its balance nor its yield is stored: both are derived from these fields.
+ */
+export interface SavingsPocket {
+  id: string;
+  name: string;
+  parentType: SavingsPocketParentType;
+  /** `FinancialAccount.id` or `SavingsBucket.id`. */
+  parentId: string;
+  /** `YYYY-MM-DD` the tracking starts. */
+  openedOn: string;
+  /** Balance on `openedOn`, `priorYield` included. */
+  openingBalance: number;
+  /** Yield earned before `openedOn`; only shown in the accumulated figure. */
+  priorYield?: number;
+  /** Ascending by `fromDate`; the first one starts on `openedOn`. */
+  rates: SavingsPocketRate[];
+  /** In the order they were registered: it breaks ties within a day. */
+  movements: SavingsPocketMovement[];
+}
 export interface ProvisionItemSpec {
   id: string;
   displayName: string;

@@ -9,7 +9,14 @@
  * - `calculateChecklistProgress`: counts only non-repeatable concepts.
  */
 
-import { addMonthsToMonthKey, assertValidMonthKey, toBogotaIsoDate } from '../date/monthKey';
+import {
+  addMonthsToMonthKey,
+  assertValidMonthKey,
+  extractDayOfMonthFromIsoDate,
+  normalizeIsoDate,
+  resolveIsoDateInMonth,
+  toBogotaIsoDate,
+} from '../date/monthKey';
 import {
   AccountMovementRole,
   ChecklistProgress,
@@ -68,9 +75,15 @@ export function ensureMonthPlan(
   assertValidMonthKey(monthKey);
 
   // ADR 0045 §2.8: a planned movement starts with the card its concept had in the previous month.
+  // ADR 0047: recurring concepts also inherit their timely payment day (`dueDate` / `defaultDueDay`).
   const previousLinkByConcept = new Map<string, Pick<MonthEntry, 'accountId' | 'accountRole'>>();
+  const previousDueDayByConcept = new Map<string, number>();
   for (const entry of previousMonthEntries) {
     previousLinkByConcept.set(entry.conceptId, entryAccountLink(entry));
+    const prevDueDay = extractDayOfMonthFromIsoDate(entry.dueDate);
+    if (prevDueDay !== undefined) {
+      previousDueDayByConcept.set(entry.conceptId, prevDueDay);
+    }
   }
 
   // Deduplicate existing entries by ID (if offline sync produced duplicates, completed wins)
@@ -102,6 +115,14 @@ export function ensureMonthPlan(
     );
 
     if (!hasEntryForConceptInMonth) {
+      const inheritedDueDay = previousDueDayByConcept.get(concept.id) ?? concept.defaultDueDay;
+      const dueDate =
+        inheritedDueDay !== undefined &&
+        Number.isInteger(inheritedDueDay) &&
+        inheritedDueDay >= 1 &&
+        inheritedDueDay <= 31
+          ? resolveIsoDateInMonth(monthKey, inheritedDueDay)
+          : undefined;
       byId.set(deterministicId, {
         id: deterministicId,
         monthKey,
@@ -112,6 +133,7 @@ export function ensureMonthPlan(
         plannedAmount: assertSafeMoneyInteger(concept.defaultAmount, 'defaultAmount'),
         actualAmount: assertSafeMoneyInteger(concept.defaultAmount, 'defaultAmount'),
         status: 'pending',
+        ...(dueDate ? { dueDate } : {}),
         ...(previousLinkByConcept.get(concept.id) ?? conceptAccountLink(concept)),
       });
     }
@@ -210,6 +232,20 @@ export function withConceptAccountDefaults(
   };
 }
 
+/**
+ * Updates `concept.defaultDueDay` from a movement's timely payment date (`dueDate`, ADR 0047).
+ * Passing `null` or `undefined` clears the default day so future months plan without a due date.
+ */
+export function withConceptDueDayDefault(
+  concept: Concept,
+  dueDate: string | null | undefined
+): Concept {
+  const { defaultDueDay: _previousDueDay, ...rest } = concept;
+  const dueDay = extractDayOfMonthFromIsoDate(dueDate);
+  if (dueDay === undefined) return rest;
+  return { ...rest, defaultDueDay: dueDay };
+}
+
 /** What changed in a movement of a recurring concept, to carry to the next months (ADR 0045). */
 export interface RecurringEntryChanges {
   conceptName?: string;
@@ -218,6 +254,8 @@ export interface RecurringEntryChanges {
   amount?: number;
   /** Present when the card or account changed; an empty object removes the link. */
   accountLink?: { accountId?: string; accountRole?: AccountMovementRole };
+  /** New timely payment day (`1..31`) to apply to later pending entries, or `null` to clear (ADR 0047). */
+  dueDay?: number | null;
 }
 
 export interface PropagateConceptChangeInput {
@@ -311,6 +349,23 @@ function applyRecurringEntryChanges(entry: MonthEntry, changes: RecurringEntryCh
       };
     }
   }
+  if (changes.dueDay !== undefined) {
+    if (changes.dueDay === null) {
+      if (next.dueDate !== undefined) {
+        const { dueDate: _removedDueDate, ...rest } = next;
+        next = rest;
+      }
+    } else if (
+      Number.isInteger(changes.dueDay) &&
+      changes.dueDay >= 1 &&
+      changes.dueDay <= 31
+    ) {
+      const resolvedDueDate = resolveIsoDateInMonth(entry.monthKey, changes.dueDay);
+      if (resolvedDueDate !== next.dueDate) {
+        next = { ...next, dueDate: resolvedDueDate };
+      }
+    }
+  }
   return next;
 }
 
@@ -357,6 +412,7 @@ export interface RegisterOrCompleteMovementInput {
   conceptId: string;
   actualAmount?: number;
   completedAt: string;
+  dueDate?: string | null;
   note?: string;
   customEntryId?: string;
 }
@@ -402,19 +458,34 @@ export function registerMovement(
       (e) => e.monthKey === input.monthKey && e.conceptId === concept.id
     );
 
+    const normalizedDueDate = normalizeIsoDate(input.dueDate);
+
     if (existingPendingIdx >= 0) {
-      return entries.map((entry, idx) =>
-        idx === existingPendingIdx
-          ? {
-              ...entry,
-              actualAmount: resolvedAmount,
-              status: 'completed',
-              completedAt: input.completedAt,
-              ...(input.note !== undefined ? { note: input.note } : {}),
-            }
-          : entry
-      );
+      return entries.map((entry, idx) => {
+        if (idx !== existingPendingIdx) return entry;
+        const { dueDate: prevDueDate, ...rest } = entry;
+        const resolvedDueDate =
+          input.dueDate === null
+            ? undefined
+            : normalizedDueDate ?? prevDueDate;
+        return {
+          ...rest,
+          actualAmount: resolvedAmount,
+          status: 'completed',
+          completedAt: input.completedAt,
+          ...(resolvedDueDate ? { dueDate: resolvedDueDate } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+      });
     }
+
+    const fallbackDueDate =
+      input.dueDate === null
+        ? undefined
+        : normalizedDueDate ??
+          (concept.defaultDueDay !== undefined
+            ? resolveIsoDateInMonth(input.monthKey, concept.defaultDueDay)
+            : undefined);
 
     return [
       ...entries,
@@ -429,12 +500,14 @@ export function registerMovement(
         actualAmount: resolvedAmount,
         status: 'completed',
         completedAt: input.completedAt,
+        ...(fallbackDueDate ? { dueDate: fallbackDueDate } : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
       },
     ];
   }
 
   // allowMultiplePerMonth === true:
+  const normalizedDueDate = normalizeIsoDate(input.dueDate);
   const entryId =
     input.customEntryId ?? `${input.monthKey}_${concept.id}_${entries.length + 1}`;
   return [
@@ -450,6 +523,7 @@ export function registerMovement(
       actualAmount: resolvedAmount,
       status: 'completed',
       completedAt: input.completedAt,
+      ...(normalizedDueDate ? { dueDate: normalizedDueDate } : {}),
       ...(input.note !== undefined ? { note: input.note } : {}),
     },
   ];

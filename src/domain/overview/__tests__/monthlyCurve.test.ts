@@ -5,6 +5,7 @@ import type {
   Concept,
   Debt,
   DebtPayment,
+  FinancialAccount,
   MonthEntry,
   SavingsBucket,
 } from '../../models/types';
@@ -28,6 +29,7 @@ interface Scenario {
   payments?: DebtPayment[];
   debts?: Debt[];
   buckets?: SavingsBucket[];
+  financialAccounts?: FinancialAccount[];
 }
 
 function curveFor(scenario: Scenario = {}) {
@@ -39,8 +41,9 @@ function curveFor(scenario: Scenario = {}) {
     payments = SAMPLE_PAYMENTS,
     debts = SAMPLE_DEBTS,
     buckets = SAMPLE_BUCKETS,
+    financialAccounts,
   } = scenario;
-  const budget = calculateMonthlyBudgetSummary(entries, monthKey);
+  const budget = calculateMonthlyBudgetSummary(entries, monthKey, financialAccounts);
 
   return buildMonthlyCurve({
     monthKey,
@@ -51,6 +54,7 @@ function curveFor(scenario: Scenario = {}) {
     budget,
     savings: calculateMonthlySavingsSummary(buckets, concepts, entries, budget, monthKey),
     debts: calculateDebtsSummary(debts, entries, monthKey, payments),
+    financialAccounts,
   });
 }
 
@@ -307,6 +311,71 @@ describe('buildMonthlyCurve', () => {
       curveFor({ monthKey, todayIso, entries: [], concepts: [], payments: [], debts: [], buckets: [] })
         .daysInMonth
     ).toBe(expectedDays);
+  });
+
+  it('excludes credit purchases, debit expenses and credit refunds from curve deltas (ADR 0046)', () => {
+    const financialAccounts: FinancialAccount[] = [
+      {
+        id: 'acc_visa',
+        type: 'credit',
+        name: 'Visa',
+        institution: 'Banco',
+        openingBalance: 0,
+        openingMonthKey: '2026-10',
+        creditLimit: 2_000_000,
+      },
+      {
+        id: 'acc_bank',
+        type: 'debit',
+        name: 'Ahorros',
+        institution: 'Banco',
+        openingBalance: 1_000_000,
+        openingMonthKey: '2026-10',
+        debitKind: 'savings',
+      },
+    ];
+    const concepts = [
+      concept({
+        id: 'reserve_contrib',
+        savingsContribution: { bucketId: 'reserve', onlyWhenCompleted: true },
+      }),
+    ];
+    const entries = [
+      entry({ id: 'inc', type: 'income', actualAmount: 1_000, plannedAmount: 1_000, completedAt: '2026-10-02', accountId: 'acc_bank' }),
+      entry({ id: 'cc_buy', type: 'expense', actualAmount: 300, plannedAmount: 300, completedAt: '2026-10-04', accountId: 'acc_visa', accountRole: 'purchase' }),
+      entry({ id: 'cc_refund', type: 'income', actualAmount: 50, plannedAmount: 50, completedAt: '2026-10-05', accountId: 'acc_visa' }),
+      entry({ id: 'bank_buy', type: 'expense', conceptId: 'reserve_contrib', actualAmount: 200, plannedAmount: 200, completedAt: '2026-10-06', accountId: 'acc_bank' }),
+      entry({ id: 'cc_pay', type: 'expense', actualAmount: 100, plannedAmount: 100, completedAt: '2026-10-08', accountId: 'acc_visa', accountRole: 'payment' }),
+      entry({ id: 'cc_pending', type: 'expense', status: 'pending', completedAt: undefined, plannedAmount: 400, actualAmount: 0, accountId: 'acc_visa', accountRole: 'purchase' }),
+    ];
+    const buckets: SavingsBucket[] = [
+      { id: 'reserve', name: 'Reserva', openingBalance: 500 },
+      { id: 'savings', name: 'Ahorros', openingBalance: 1_000 },
+    ];
+
+    const { series } = curveFor({
+      todayIso: '2026-10-10',
+      entries,
+      concepts,
+      payments: [],
+      debts: [],
+      buckets,
+      financialAccounts,
+    });
+
+    expect(series.income.values[0]).toBe(0);
+    expect(lastValue(series.income.values)).toBe(1_000);
+    expect(series.expenses.values[0]).toBe(0);
+    expect(lastValue(series.expenses.values)).toBe(100);
+    expect(series.flow.values[0]).toBe(0);
+    expect(series.flow.values[4]).toBe(1_000); // credit purchase did not dip flow
+    expect(series.flow.values[6]).toBe(1_000); // debit expense did not dip flow
+    expect(series.flow.values[8]).toBe(900); // credit payment did
+    expect(series.flow.projectedClose).toBe(900); // pending credit purchase excluded
+    // Savings opened at 1_500, +1_000 income on day 2, +200 reserve contribution on day 6, -100 cc payment on day 8.
+    expect(series.savings.values[0]).toBe(1_500);
+    expect(series.savings.values[6]).toBe(2_700);
+    expect(lastValue(series.savings.values)).toBe(2_600);
   });
 
   it('rejects invalid month keys, dates and decimal money', () => {

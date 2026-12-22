@@ -76,6 +76,10 @@ export interface EditEntryUpdates {
   /** Card or account the movement went through (ADR 0034); null removes the link. */
   accountId?: string | null;
   accountRole?: AccountMovementRole | null;
+  /** Timely payment / expected date (`YYYY-MM-DD`, ADR 0047); null clears it. */
+  dueDate?: string | null;
+  /** Effective payment / receipt date (`YYYY-MM-DD`, ADR 0047); setting marks completed, null returns to pending. */
+  completedAt?: string | null;
 }
 
 export interface CreateCustomConceptInput {
@@ -92,6 +96,10 @@ export interface CreateCustomConceptInput {
   markCompleted?: boolean;
   accountId?: string | null;
   accountRole?: AccountMovementRole | null;
+  /** Timely payment / expected date (`YYYY-MM-DD`, ADR 0047). */
+  dueDate?: string;
+  /** Effective payment / receipt date (`YYYY-MM-DD`, ADR 0047). When provided, creates the entry as completed. */
+  completedAt?: string;
 }
 
 /** Fields of a credit card or debit account entered in the Debts form (ADR 0034). */
@@ -132,6 +140,10 @@ export interface InitialOnboardingConfigInput {
     group: ConceptGroup;
     persistMonthly: boolean;
     completed?: boolean;
+    /** Timely payment / expected date (`YYYY-MM-DD`, ADR 0047). */
+    dueDate?: string;
+    /** Effective receipt date (`YYYY-MM-DD`, ADR 0047). When provided, marks the movement as received. */
+    completedAt?: string;
     /** Key of the onboarding account where it is received (ADR 0034). */
     accountKey?: string | null;
   }>;
@@ -143,6 +155,10 @@ export interface InitialOnboardingConfigInput {
     targetDebtKey?: string | null;
     savingsBucketKey?: string | null;
     completed?: boolean;
+    /** Timely payment / due date (`YYYY-MM-DD`, ADR 0047). */
+    dueDate?: string;
+    /** Effective payment date (`YYYY-MM-DD`, ADR 0047). When provided, marks the movement as paid. */
+    completedAt?: string;
     /** Key of the onboarding account it is paid with (ADR 0034). */
     accountKey?: string | null;
     /** With a credit card: a purchase (default) or a payment to the card. */
@@ -486,6 +502,7 @@ function runWidgetSync(state: BudgetStoreState): Promise<WidgetSyncResult> {
       debtsByMonth: state.debtsByMonth,
       savingsBucketsByMonth: state.savingsBucketsByMonth,
       closedSnapshots: state.closedSnapshots,
+      financialAccounts: state.financialAccounts,
       amountsHidden: readAmountsHiddenPreference(),
     });
     // Otros dispositivos ven el cambio en sus widgets sin abrir la app (ADR 0021). Mientras se

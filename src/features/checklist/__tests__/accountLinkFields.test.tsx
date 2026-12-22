@@ -13,7 +13,7 @@ import {
 } from '../../../design-system';
 import type { FinancialAccount, MonthEntry, MonthlyBudgetSummary } from '../../../domain';
 import { calculateMonthlyBudgetSummary } from '../../../domain';
-import { describeAccountLink } from '../components/AccountLinkFields';
+import { describeAccountLink, describeAccountLinkEffect } from '../components/AccountLinkFields';
 import { ChecklistAddMovementForm } from '../components/ChecklistAddMovementForm';
 import { ChecklistEditEntryForm } from '../components/ChecklistEditEntryForm';
 import { ChecklistWorkspaceView } from '../components/ChecklistWorkspaceView';
@@ -104,7 +104,13 @@ describe.each(PLATFORM_SKIN_IDS)('Account link in the movement forms on %s skin'
     expect(
       screen.getByTestId('add-movement-account-role-purchase').props.accessibilityState
     ).toMatchObject({ selected: true });
+    expect(screen.getByTestId('add-movement-account-effect-hint')).toHaveTextContent(
+      'Se descuenta del cupo de la tarjeta y queda pendiente por pagar (no resta del Flujo Neto).'
+    );
     fireEvent.press(screen.getByTestId('add-movement-account-role-payment'));
+    expect(screen.getByTestId('add-movement-account-effect-hint')).toHaveTextContent(
+      'Reduce lo pendiente en la tarjeta y se resta del Flujo Neto.'
+    );
 
     fireEvent.press(screen.getByTestId('add-movement-more-options-toggle'));
     expect(screen.getByText('Pago a Visa Oro ·· 1234')).toBeTruthy();
@@ -132,6 +138,9 @@ describe.each(PLATFORM_SKIN_IDS)('Account link in the movement forms on %s skin'
 
     pickAccount(skin, 'add-movement', NOMINA.id);
     expect(screen.queryByTestId('add-movement-account-role-purchase')).toBeNull();
+    expect(screen.getByTestId('add-movement-account-effect-hint')).toHaveTextContent(
+      'Suma al saldo de esta cuenta y a tus ingresos del mes.'
+    );
 
     fireEvent.changeText(screen.getByTestId('custom-concept-name-input'), 'Salario');
     fireEvent.changeText(screen.getByTestId('movement-amount-input'), '2000000');
@@ -228,5 +237,24 @@ describe('describeAccountLink', () => {
     );
     expect(describeAccountLink(ACCOUNTS, 'income', VISA.id, 'payment')).toBe('Visa Oro ·· 1234');
     expect(describeAccountLink(ACCOUNTS, 'expense', NOMINA.id, 'payment')).toBe('Nómina');
+  });
+
+  it('describes the cash flow and account balance effect for each combination (ADR 0046)', () => {
+    expect(describeAccountLinkEffect(undefined, 'expense', 'purchase')).toBeNull();
+    expect(describeAccountLinkEffect(VISA, 'expense', 'purchase')).toContain(
+      'no resta del Flujo Neto'
+    );
+    expect(describeAccountLinkEffect(VISA, 'expense', 'payment')).toContain(
+      'se resta del Flujo Neto'
+    );
+    expect(describeAccountLinkEffect(VISA, 'income', 'purchase')).toContain(
+      'no suma al Flujo Neto'
+    );
+    expect(describeAccountLinkEffect(NOMINA, 'expense', 'purchase')).toContain(
+      'no resta del Flujo Neto'
+    );
+    expect(describeAccountLinkEffect(NOMINA, 'income', 'purchase')).toContain(
+      'ingresos del mes'
+    );
   });
 });

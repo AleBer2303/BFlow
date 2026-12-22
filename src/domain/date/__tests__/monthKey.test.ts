@@ -1,8 +1,15 @@
 import {
   addMonthsToMonthKey,
   assertValidMonthKey,
+  defaultPickerIsoDate,
+  extractDayOfMonthFromIsoDate,
+  formatIsoDateLabelEs,
+  formatIsoDateShortEs,
   formatMonthKeyLabelEs,
+  isValidIsoDate,
   isValidMonthKey,
+  normalizeIsoDate,
+  resolveIsoDateInMonth,
   toBogotaIsoDate,
   toBogotaMonthKey,
 } from '../monthKey';
@@ -54,5 +61,39 @@ describe('domain/date/monthKey — America/Bogota (UTC-05:00) rules', () => {
   it('formats Spanish labels cleanly', () => {
     expect(formatMonthKeyLabelEs('2026-10')).toBe('Octubre 2026');
     expect(formatMonthKeyLabelEs('2027-08')).toBe('Agosto 2027');
+  });
+
+  it('validates, normalizes, clamps and formats ISO calendar dates (ADR 0047)', () => {
+    expect(isValidIsoDate('2026-10-15')).toBe(true);
+    expect(isValidIsoDate('2024-02-29')).toBe(true);
+    expect(isValidIsoDate('2026-02-29')).toBe(false);
+    expect(isValidIsoDate('2026-04-31')).toBe(false);
+    expect(isValidIsoDate('2026-13-01')).toBe(false);
+    expect(isValidIsoDate('15/10/2026')).toBe(false);
+
+    expect(normalizeIsoDate(' 2026-10-05 ')).toBe('2026-10-05');
+    expect(normalizeIsoDate('')).toBeUndefined();
+    expect(normalizeIsoDate(null)).toBeUndefined();
+    expect(normalizeIsoDate('2026-02-30')).toBeUndefined();
+
+    expect(extractDayOfMonthFromIsoDate('2026-10-31')).toBe(31);
+    expect(extractDayOfMonthFromIsoDate('invalid')).toBeUndefined();
+
+    expect(resolveIsoDateInMonth('2026-10', 31)).toBe('2026-10-31');
+    expect(resolveIsoDateInMonth('2026-11', 31)).toBe('2026-11-30');
+    expect(resolveIsoDateInMonth('2026-02', 31)).toBe('2026-02-28');
+    expect(resolveIsoDateInMonth('2024-02', 31)).toBe('2024-02-29');
+    expect(() => resolveIsoDateInMonth('2026-10', 0)).toThrow(RangeError);
+    expect(() => resolveIsoDateInMonth('2026-10', 32)).toThrow(RangeError);
+    expect(() => resolveIsoDateInMonth('2026-10', 12.5)).toThrow(RangeError);
+
+    expect(formatIsoDateLabelEs('2026-10-05')).toBe('5 oct 2026');
+    expect(formatIsoDateLabelEs('bad')).toBe('bad');
+    expect(formatIsoDateShortEs('2026-02-28')).toBe('28 feb');
+    expect(formatIsoDateShortEs('bad')).toBe('bad');
+
+    expect(defaultPickerIsoDate('2026-10', '2026-10-21')).toBe('2026-10-21');
+    expect(defaultPickerIsoDate('2026-11', '2026-10-21')).toBe('2026-11-01');
+    expect(defaultPickerIsoDate(undefined, '2026-10-21')).toBe('2026-10-21');
   });
 });

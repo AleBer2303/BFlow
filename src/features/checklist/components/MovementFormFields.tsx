@@ -16,6 +16,7 @@
 import React, { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import {
+  AdaptiveDateField,
   AdaptiveSelectField,
   animateNextLayout,
   AppPressable,
@@ -122,6 +123,80 @@ export function MovementFrequencyField({
             </AppPressable>
           );
         })}
+      </View>
+    </View>
+  );
+}
+
+export interface MovementDatesFieldsProps {
+  movementType: ConceptType;
+  monthKey: string;
+  dueDate: string | null;
+  onChangeDueDate: (isoDate: string | null) => void;
+  paidDate: string | null;
+  onChangePaidDate: (isoDate: string | null) => void;
+  /** `add-movement` or `edit-entry`. */
+  testIDPrefix: string;
+}
+
+/**
+ * Visible timely payment date (`dueDate`) and payment/receipt date (`completedAt`) fields shared
+ * by Nuevo Movimiento, Editar Movimiento and Onboarding (ADR 0047).
+ */
+export function MovementDatesFields({
+  movementType,
+  monthKey,
+  dueDate,
+  onChangeDueDate,
+  paidDate,
+  onChangePaidDate,
+  testIDPrefix,
+}: MovementDatesFieldsProps): React.JSX.Element {
+  const { colors, spacing } = useBFlowTheme();
+  const isIncome = movementType === 'income';
+  const paidDateHint = paidDate
+    ? isIncome
+      ? 'Se guardará como recibido en esta fecha.'
+      : 'Se guardará como pagado en esta fecha.'
+    : 'Opcional. Si la dejas vacía, quedará como pendiente.';
+
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <AdaptiveDateField
+        label="Fecha de pago oportuno (opcional)"
+        title="Fecha de pago oportuno"
+        value={dueDate}
+        initialMonthKey={monthKey}
+        placeholder="Sin fecha oportuna"
+        onChange={onChangeDueDate}
+        triggerTestID={`${testIDPrefix}-due-date-trigger`}
+        valueTestID={`${testIDPrefix}-due-date-value`}
+        pickerTestID={`${testIDPrefix}-due-date-picker`}
+        clearTestID={`${testIDPrefix}-due-date-clear`}
+        accessibilityLabel="Fecha de pago oportuno"
+      />
+
+      <View style={{ gap: spacing.xxs }}>
+        <AdaptiveDateField
+          label="Fecha de pago (opcional)"
+          title="Fecha de pago"
+          value={paidDate}
+          initialMonthKey={monthKey}
+          placeholder="Sin fecha de pago"
+          onChange={onChangePaidDate}
+          triggerTestID={`${testIDPrefix}-paid-date-trigger`}
+          valueTestID={`${testIDPrefix}-paid-date-value`}
+          pickerTestID={`${testIDPrefix}-paid-date-picker`}
+          clearTestID={`${testIDPrefix}-paid-date-clear`}
+          accessibilityLabel="Fecha de pago"
+        />
+        <AppText
+          testID={`${testIDPrefix}-paid-date-hint`}
+          variant="micro"
+          color={paidDate ? colors.semantic.completed : colors.text.secondary}
+        >
+          {paidDateHint}
+        </AppText>
       </View>
     </View>
   );

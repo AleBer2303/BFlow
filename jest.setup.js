@@ -28,3 +28,19 @@ jest.mock('expo-glass-effect', () => {
     isGlassEffectAPIAvailable: jest.fn(() => false),
   };
 });
+
+// Native UIDatePicker / Android DatePickerDialog bridge for Jest (ADR 0047).
+jest.mock('@react-native-community/datetimepicker', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const MockDateTimePicker = (props) => React.createElement(View, props);
+  MockDateTimePicker.displayName = 'MockDateTimePicker';
+  return {
+    __esModule: true,
+    default: MockDateTimePicker,
+    DateTimePickerAndroid: {
+      open: jest.fn(),
+      dismiss: jest.fn(),
+    },
+  };
+});

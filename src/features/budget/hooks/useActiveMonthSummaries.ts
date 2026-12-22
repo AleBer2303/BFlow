@@ -52,7 +52,11 @@ export function useActiveSavingsBuckets(): readonly SavingsBucket[] {
 export function useBudgetSummary(): MonthlyBudgetSummary {
   const monthKey = useActiveMonthKey();
   const entries = useTabStore((state) => state.entries);
-  return useMemo(() => calculateMonthlyBudgetSummary(entries, monthKey), [entries, monthKey]);
+  const financialAccounts = useTabStore((state) => state.financialAccounts);
+  return useMemo(
+    () => calculateMonthlyBudgetSummary(entries, monthKey, financialAccounts),
+    [entries, monthKey, financialAccounts]
+  );
 }
 
 export function useChecklistProgress(): ChecklistProgress {
@@ -117,6 +121,7 @@ export function useMonthlyCurve(
   const monthKey = useActiveMonthKey();
   const concepts = useTabStore((state) => state.concepts);
   const entries = useTabStore((state) => state.entries);
+  const financialAccounts = useTabStore((state) => state.financialAccounts);
   const payments = useActiveDebtPayments();
   return useMemo(
     () =>
@@ -129,8 +134,9 @@ export function useMonthlyCurve(
         budget,
         savings,
         debts,
+        financialAccounts,
       }),
-    [monthKey, entries, concepts, payments, budget, savings, debts]
+    [monthKey, entries, concepts, payments, budget, savings, debts, financialAccounts]
   );
 }
 

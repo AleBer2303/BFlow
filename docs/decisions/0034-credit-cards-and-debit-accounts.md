@@ -1,6 +1,6 @@
 # 0034. Tarjetas de crédito y cuentas débito vinculadas a los movimientos
 
-- **Estado:** Aceptado. Enmendado el 2026-11-27: el onboarding también registra tarjetas y cuentas (§2.5).
+- **Estado:** Aceptado. Enmendado el 2026-11-27 (onboarding, §2.5) y por el [ADR 0046](0046-account-linked-movements-cashflow-isolation.md) (aislamiento del flujo neto para compras con tarjeta, gastos débito y reembolsos en crédito).
 - **Fecha:** Noviembre 2026
 - **Contexto:** Extiende los ADR [0003](0003-domain-model-and-firestore-schema.md), [0017](0017-offline-writes-persistent-queue-and-rollback.md), [0018](0018-account-data-revision-and-cache-validation.md) y [0028](0028-archived-history-window-and-widget-sync-coalescing.md).
 - **Autores:** Architect, Domain Engineer, UI Builder y QA Engineer

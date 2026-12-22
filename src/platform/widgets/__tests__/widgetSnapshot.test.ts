@@ -202,6 +202,93 @@ describe('platform/widgets — integración con el store', () => {
     expect(preview?.checklistTotal).toBe(12);
   });
 
+  it('excludes credit purchases, debit expenses and credit refunds from widget cash flow (ADR 0046)', () => {
+    const base = goldenInput();
+    const accounts = [
+      {
+        id: 'acc_visa',
+        type: 'credit' as const,
+        name: 'Visa',
+        institution: 'Banco',
+        openingBalance: 0,
+        openingMonthKey: '2026-10',
+        creditLimit: 3_000_000,
+      },
+      {
+        id: 'acc_bank',
+        type: 'debit' as const,
+        name: 'Cuenta',
+        institution: 'Banco',
+        openingBalance: 1_000_000,
+        openingMonthKey: '2026-10',
+        debitKind: 'savings' as const,
+      },
+    ];
+    const snapshot = buildWidgetSnapshot({
+      ...base,
+      financialAccounts: accounts,
+      entries: [
+        ...base.entries,
+        {
+          id: '2026-10_cc_buy',
+          monthKey: '2026-10',
+          conceptId: 'exp_cc_buy',
+          conceptName: 'Compra TC',
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 250_000,
+          actualAmount: 250_000,
+          status: 'completed',
+          accountId: 'acc_visa',
+          accountRole: 'purchase',
+        },
+        {
+          id: '2026-10_debit_buy',
+          monthKey: '2026-10',
+          conceptId: 'exp_debit_buy',
+          conceptName: 'Compra débito',
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 180_000,
+          actualAmount: 180_000,
+          status: 'completed',
+          accountId: 'acc_bank',
+        },
+        {
+          id: '2026-10_cc_refund',
+          monthKey: '2026-10',
+          conceptId: 'inc_cc_refund',
+          conceptName: 'Reembolso TC',
+          type: 'income',
+          group: 'variable',
+          plannedAmount: 50_000,
+          actualAmount: 50_000,
+          status: 'completed',
+          accountId: 'acc_visa',
+        },
+        {
+          id: '2026-10_cc_pay',
+          monthKey: '2026-10',
+          conceptId: 'exp_cc_pay',
+          conceptName: 'Pago TC',
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 100_000,
+          actualAmount: 100_000,
+          status: 'completed',
+          accountId: 'acc_visa',
+          accountRole: 'payment',
+        },
+      ],
+    });
+
+    // Only the 100k payment to the credit card reduces the golden 1_080_000 net cash flow.
+    expect(snapshot.receivedIncome).toBe(4_000_000);
+    expect(snapshot.paidExpenses).toBe(3_020_000);
+    expect(snapshot.netCashFlow).toBe(980_000);
+    expect(snapshot.trend[snapshot.trend.length - 1]?.netCashFlow).toBe(980_000);
+  });
+
   it('omite escrituras redundantes (R-19)', async () => {
     const first = buildWidgetSnapshot(goldenInput({ entries: buildSampleWorkspace().entries.slice(1) }));
     const second = { ...first, updatedAtIso: '2026-10-28T13:00:00.000Z' };

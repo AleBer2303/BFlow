@@ -14,7 +14,9 @@ import {
   closeMonthAndRollover,
   deleteMovement,
   ensureMonthPlan,
+  extractDayOfMonthFromIsoDate,
   getMonthNumberFromMonthKey,
+  normalizeIsoDate,
   propagateConceptChangeToLaterMonths,
   registerMovement,
   toAppIsoDate,
@@ -22,6 +24,7 @@ import {
   toggleMovementStatus,
   toSlugId,
   withConceptAccountDefaults,
+  withConceptDueDayDefault,
   withoutSkippedMonth,
   withSkippedMonth,
   type Concept,
@@ -180,20 +183,30 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         ? registeredEntries.map((e) => (e === registeredEntry ? updatedEntry : e))
         : registeredEntries;
 
-    // ADR 0045: the card chosen now becomes the concept's default, and reaches the pending
-    // movements the next open months already have.
+    // ADR 0045 & ADR 0047: the card and timely payment day chosen now become the concept's
+    // defaults and reach the pending movements the next open months already have.
     let laterChange: LaterMonthsChange | null = null;
     let nextEntries = registeredWithLink;
     const linkGiven = input.accountId !== undefined || input.accountRole !== undefined;
-    if (concept && updatedEntry && linkGiven && !concept.allowMultiplePerMonth) {
+    const dueDateGiven = input.dueDate !== undefined;
+    if (concept && updatedEntry && (linkGiven || dueDateGiven) && !concept.allowMultiplePerMonth) {
       const conceptBeforeDefaults = concept;
-      const conceptWithDefaults = withConceptAccountDefaults(concept, updatedEntry);
-      if (
+      let conceptWithDefaults = linkGiven
+        ? withConceptAccountDefaults(concept, updatedEntry)
+        : concept;
+      if (dueDateGiven) {
+        conceptWithDefaults = withConceptDueDayDefault(conceptWithDefaults, updatedEntry.dueDate);
+      }
+      const accountChanged =
         conceptWithDefaults.defaultAccountId !== conceptBeforeDefaults.defaultAccountId ||
-        conceptWithDefaults.defaultAccountRole !== conceptBeforeDefaults.defaultAccountRole
-      ) {
+        conceptWithDefaults.defaultAccountRole !== conceptBeforeDefaults.defaultAccountRole;
+      const dueDayChanged =
+        conceptWithDefaults.defaultDueDay !== conceptBeforeDefaults.defaultDueDay;
+      if (accountChanged || dueDayChanged) {
         concept = conceptWithDefaults;
-        nextConcepts = nextConcepts.map((c) => (c.id === conceptWithDefaults.id ? conceptWithDefaults : c));
+        nextConcepts = nextConcepts.map((c) =>
+          c.id === conceptWithDefaults.id ? conceptWithDefaults : c
+        );
         const propagated = propagateConceptChangeToLaterMonths({
           entries: registeredWithLink,
           concept: conceptWithDefaults,
@@ -201,10 +214,15 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
           fromMonthKey: addMonthsToMonthKey(input.monthKey, 1),
           openMonthKeys: listOpenMonthKeys(state),
           changes: {
-            accountLink: {
-              accountId: updatedEntry.accountId,
-              accountRole: updatedEntry.accountRole,
-            },
+            ...(accountChanged
+              ? {
+                  accountLink: {
+                    accountId: updatedEntry.accountId,
+                    accountRole: updatedEntry.accountRole,
+                  },
+                }
+              : {}),
+            ...(dueDayChanged ? { dueDay: conceptWithDefaults.defaultDueDay ?? null } : {}),
           },
         });
         nextEntries = propagated.entries;
@@ -320,7 +338,11 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       }
     );
 
-    const isCompleted = input.markCompleted !== false;
+    // ADR 0047: new movements start pending unless a payment date (`completedAt`) is given
+    // or `markCompleted: true` is passed explicitly.
+    const dueDate = normalizeIsoDate(input.dueDate);
+    const completedAt = normalizeIsoDate(input.completedAt);
+    const isCompleted = completedAt !== undefined || input.markCompleted === true;
     const newEntry: MonthEntry = applyEntryAccountLink(
       {
         id: `${input.monthKey}_${customConceptId}`,
@@ -332,16 +354,20 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         plannedAmount: safeAmount,
         actualAmount: safeAmount,
         status: isCompleted ? 'completed' : 'pending',
-        ...(isCompleted ? { completedAt: toAppIsoDate() } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        ...(isCompleted ? { completedAt: completedAt ?? toAppIsoDate() } : {}),
         ...(input.note?.trim() ? { note: input.note.trim() } : {}),
       },
       { accountId: input.accountId, accountRole: input.accountRole },
       state.financialAccounts
     );
 
-    // ADR 0045: the card of the first movement is the concept's default, and a recurring concept
-    // also gets its pending movement in the next months that already exist and are open.
-    const conceptToSave = withConceptAccountDefaults(newConcept, newEntry);
+    // ADR 0045 & ADR 0047: the card and timely payment day of the first movement become the
+    // concept's defaults, and recurring concepts get planned in later open months with them.
+    const conceptToSave = withConceptDueDayDefault(
+      withConceptAccountDefaults(newConcept, newEntry),
+      dueDate
+    );
     const laterPlannedEntries = listOpenMonthKeys(state)
       .filter((monthKey) => monthKey > input.monthKey)
       .flatMap((monthKey) => ensureMonthPlan(monthKey, [conceptToSave], []));
@@ -599,6 +625,24 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
     if (!trimmedNote && 'note' in editedEntry) {
       delete (editedEntry as { note?: string }).note;
     }
+    if (updates.dueDate !== undefined) {
+      const normalizedDueDate = normalizeIsoDate(updates.dueDate);
+      if (normalizedDueDate) {
+        editedEntry.dueDate = normalizedDueDate;
+      } else {
+        delete (editedEntry as { dueDate?: string }).dueDate;
+      }
+    }
+    if (updates.completedAt !== undefined) {
+      const normalizedCompletedAt = normalizeIsoDate(updates.completedAt);
+      if (normalizedCompletedAt) {
+        editedEntry.status = 'completed';
+        editedEntry.completedAt = normalizedCompletedAt;
+      } else {
+        editedEntry.status = 'pending';
+        delete (editedEntry as { completedAt?: string }).completedAt;
+      }
+    }
     const updatedEntry = applyEntryAccountLink(
       editedEntry,
       { accountId: updates.accountId, accountRole: updates.accountRole },
@@ -625,20 +669,24 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
         )
       : undefined;
 
-    // ADR 0045: the card of the edited movement becomes the concept's default.
+    // ADR 0045 & ADR 0047: the card and timely payment day of the edited movement become defaults.
     const linkGiven = updates.accountId !== undefined || updates.accountRole !== undefined;
-    const updatedConcept =
+    const dueDateGiven = updates.dueDate !== undefined;
+    let updatedConcept =
       linkedConcept && linkGiven
         ? withConceptAccountDefaults(linkedConcept, updatedEntry)
         : linkedConcept;
+    if (updatedConcept && dueDateGiven) {
+      updatedConcept = withConceptDueDayDefault(updatedConcept, updatedEntry.dueDate);
+    }
 
     const entriesWithEdit = state.entries.map((e) => (e.id === entryId ? updatedEntry : e));
     const nextConcepts = state.concepts.map((c) =>
       c.id === target.conceptId && updatedConcept ? updatedConcept : c
     );
 
-    // ADR 0045: what changed reaches the pending movements of the next open months; a month
-    // where the concept stops ("Mantener cada mes" off) loses its pending movement.
+    // ADR 0045 & ADR 0047: what changed reaches the pending movements of the next open months; a
+    // month where the concept stops ("Mantener cada mes" off) loses its pending movement.
     let laterChange: LaterMonthsChange | null = null;
     let nextEntries = entriesWithEdit;
     if (existingConcept && updatedConcept && !existingConcept.allowMultiplePerMonth) {
@@ -646,6 +694,10 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       const accountLinkChanged =
         updatedEntry.accountId !== target.accountId ||
         updatedEntry.accountRole !== target.accountRole;
+      const previousDueDay =
+        extractDayOfMonthFromIsoDate(target.dueDate) ?? existingConcept.defaultDueDay;
+      const nextDueDay = extractDayOfMonthFromIsoDate(updatedEntry.dueDate);
+      const dueDayChanged = dueDateGiven && nextDueDay !== previousDueDay;
       const propagated = propagateConceptChangeToLaterMonths({
         entries: entriesWithEdit,
         concept: updatedConcept,
@@ -663,6 +715,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
                 },
               }
             : {}),
+          ...(dueDayChanged ? { dueDay: nextDueDay ?? null } : {}),
         },
       });
       nextEntries = propagated.entries;
@@ -955,6 +1008,7 @@ export const createBudgetSlice: SliceCreator<BudgetSlice> = (set, get) => {
       debts: currentDebts,
       debtPayments: currentDebtPayments,
       savingsBuckets: currentBuckets,
+      financialAccounts: state.financialAccounts,
       ...(nextMonthExists
         ? {
             existingNextMonth: {

@@ -290,6 +290,8 @@ export function InitialAccountSetupView({
           amountCop,
           group: input.group,
           persistMonthly,
+          ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+          ...(input.completedAt ? { completedAt: input.completedAt, completed: true } : {}),
           ...(accountKey ? { accountKey } : {}),
         },
       ]);
@@ -305,6 +307,8 @@ export function InitialAccountSetupView({
         persistMonthly,
         targetDebtKey: input.targetDebtId ?? null,
         savingsBucketKey: input.savingsBucketId ?? null,
+        ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+        ...(input.completedAt ? { completedAt: input.completedAt, completed: true } : {}),
         ...(accountKey
           ? { accountKey, ...(input.accountRole ? { accountRole: input.accountRole } : {}) }
           : {}),

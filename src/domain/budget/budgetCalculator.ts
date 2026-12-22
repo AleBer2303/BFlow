@@ -5,8 +5,14 @@
  * planned, by group, and the resulting cash flow (ADR 0004 resolves the ambiguous metrics).
  */
 
+import { entryAffectsMonthlyCashFlow } from '../accounts/financialAccounts';
 import { assertValidMonthKey } from '../date/monthKey';
-import { GroupBudgetBreakdown, MonthlyBudgetSummary, MonthEntry } from '../models/types';
+import {
+  FinancialAccount,
+  GroupBudgetBreakdown,
+  MonthlyBudgetSummary,
+  MonthEntry,
+} from '../models/types';
 import { sumMoneyIntegers } from '../money/money';
 
 function computeGroupBreakdown(entries: readonly MonthEntry[]): GroupBudgetBreakdown {
@@ -30,15 +36,27 @@ function computeGroupBreakdown(entries: readonly MonthEntry[]): GroupBudgetBreak
  * - `netCashFlow` = `receivedIncome - paidExpenses`.
  * - `projectedNetFlow` = `plannedIncome - plannedExpenses`.
  * - `expensesByGroup`: the same split for fixed and variable expenses.
+ *
+ * When `financialAccounts` are provided (ADR 0046), movements that only move a card or bank
+ * account (credit card purchases/refunds, debit/savings expenses) are excluded from budget
+ * totals and projections, while credit card payments and debit/savings incomes remain included.
  * The parity with the original spreadsheet is checked by `domain/__tests__/golden-october-2026.test.ts`.
  */
 export function calculateMonthlyBudgetSummary(
   entries: readonly MonthEntry[],
-  monthKey: string
+  monthKey: string,
+  financialAccounts?: readonly FinancialAccount[]
 ): MonthlyBudgetSummary {
   assertValidMonthKey(monthKey);
 
-  const monthEntries = entries.filter((e) => e.monthKey === monthKey);
+  const accountsById =
+    financialAccounts && financialAccounts.length > 0
+      ? new Map(financialAccounts.map((account) => [account.id, account]))
+      : undefined;
+
+  const monthEntries = entries.filter(
+    (e) => e.monthKey === monthKey && entryAffectsMonthlyCashFlow(e, accountsById)
+  );
 
   const incomeEntries = monthEntries.filter((e) => e.type === 'income');
   const expenseEntries = monthEntries.filter((e) => e.type === 'expense');

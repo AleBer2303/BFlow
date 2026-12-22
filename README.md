@@ -331,7 +331,7 @@ BFlow/
    ```bash
    npm ci --legacy-peer-deps
    ```
-   *(El script postinstall aplicará automáticamente el parche de almacenamiento para extensiones nativas. Este paso también instala `three`, `expo-gl`, `expo-sqlite`, `expo-secure-store` y `expo-crypto`, usados por la escena 3D de Resumen y la persistencia local nativa cifrada con Keychain/Keystore + `expo-sqlite/kv-store` (llaves e IV generados con el CSPRNG nativo); todos vienen incluidos en Expo Go y no requieren configuración adicional).*
+   *(El script postinstall aplicará automáticamente el parche de almacenamiento para extensiones nativas. Este paso también instala `three`, `expo-gl`, `expo-sqlite`, `expo-secure-store`, `expo-crypto` y `@react-native-community/datetimepicker`, usados por la escena 3D de Resumen, los selectores nativos de fecha en movimientos (ADR 0047) y la persistencia local nativa cifrada con Keychain/Keystore + `expo-sqlite/kv-store` (llaves e IV generados con el CSPRNG nativo); todos vienen incluidos en Expo Go y no requieren configuración adicional).*
 
 3. **Configurar variables de entorno:**
    ```bash

@@ -45,6 +45,8 @@ import {
 import {
   conceptRepeatsAfterMonth,
   formatFinancialAccountLabel,
+  formatIsoDateLabelEs,
+  formatIsoDateShortEs,
   type AccountMovementRole,
   type Concept,
   type ConceptGroup,
@@ -332,8 +334,22 @@ const ChecklistRowItem = React.memo(function ChecklistRowItem({
             color={isDeleteMode ? colors.semantic.expense : colors.text.secondary}
           >
             {isCompleted
-              ? `${entry.type === 'income' ? 'Recibido' : 'Pagado'}${entry.completedAt ? ` · ${entry.completedAt}` : ''}${entry.note ? ` · ${entry.note}` : ''}`
-              : `Pendiente · Previsto ${formatAmount(entry.plannedAmount)}`}
+              ? [
+                  entry.type === 'income' ? 'Recibido' : 'Pagado',
+                  entry.completedAt ? formatIsoDateLabelEs(entry.completedAt) : null,
+                  entry.dueDate ? `Oportuno ${formatIsoDateShortEs(entry.dueDate)}` : null,
+                  entry.note || null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : [
+                  'Pendiente',
+                  entry.dueDate ? `Oportuno ${formatIsoDateShortEs(entry.dueDate)}` : null,
+                  `Previsto ${formatAmount(entry.plannedAmount)}`,
+                  entry.note || null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
           </AppText>
         </View>
 

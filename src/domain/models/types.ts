@@ -45,6 +45,11 @@ export interface Concept {
   /** Role that goes with `defaultAccountId` (only for an expense on a credit card). */
   defaultAccountRole?: AccountMovementRole;
   /**
+   * Day of the month (`1..31`) inherited as the timely payment/due date (`dueDate`) when
+   * planning future months for recurring concepts (ADR 0047).
+   */
+  defaultDueDay?: number;
+  /**
    * First month in which the concept no longer applies (ADR 0045, "Este y los siguientes"):
    * from this month on it plans no movements and is not offered when adding one.
    */
@@ -68,6 +73,9 @@ export interface MonthEntry {
   plannedAmount: number;
   actualAmount: number;
   status: EntryStatus;
+  /** Timely payment / expected date in `YYYY-MM-DD` (ADR 0047), optional for expenses and incomes. */
+  dueDate?: string;
+  /** Effective payment / receipt date in `YYYY-MM-DD` (ADR 0047). */
   completedAt?: string;
   note?: string;
   /** Card or bank account the movement went through (ADR 0034). */

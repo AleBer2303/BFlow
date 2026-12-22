@@ -35,6 +35,7 @@ import {
 } from '../../../domain';
 import {
   MovementAmountField,
+  MovementDatesFields,
   MovementFrequencyField,
   MovementOptionalFields,
 } from './MovementFormFields';
@@ -89,6 +90,8 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
   const [accountId, setAccountId] = useState<string | null>(null);
   const [accountRole, setAccountRole] = useState<AccountMovementRole>('purchase');
   const [persistMonthly, setPersistMonthly] = useState<boolean>(true);
+  const [dueDate, setDueDate] = useState<string | null>(null);
+  const [paidDate, setPaidDate] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const trimmedName = conceptNameInput.trim();
@@ -132,6 +135,7 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
       setSavingsBucketId(concept.savingsContribution?.bucketId ?? null);
       setPersistMonthly(concept.recurrence.kind === 'monthly');
     }
+    setDueDate(entry.dueDate ?? null);
     setLinkageModified(false);
     setFormError(null);
   };
@@ -159,11 +163,13 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
     const accountPayload = accountId ? { accountId, accountRole } : {};
 
     if (existingPendingEntry) {
+      const initialSuggestionDueDate = existingPendingEntry.dueDate ?? null;
       onAddOrCompleteMovement({
         monthKey,
         conceptId: existingPendingEntry.conceptId,
         actualAmount: parsedAmount,
-        completedAt: toAppIsoDate(),
+        completedAt: paidDate ?? toAppIsoDate(),
+        ...(dueDate !== initialSuggestionDueDate ? { dueDate } : {}),
         ...linkagePayload,
         ...accountPayload,
         ...(noteInput.trim() ? { note: noteInput.trim() } : {}),
@@ -179,6 +185,8 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
         targetDebtId: movementType === 'expense' ? targetDebtId : null,
         savingsBucketId: movementType === 'expense' ? savingsBucketId : null,
         persistMonthly,
+        ...(dueDate ? { dueDate } : {}),
+        ...(paidDate ? { completedAt: paidDate } : {}),
         ...accountPayload,
         ...(noteInput.trim() ? { note: noteInput.trim() } : {}),
       });
@@ -193,7 +201,8 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
           monthKey,
           conceptId: existingConcept.id,
           actualAmount: parsedAmount,
-          completedAt: toAppIsoDate(),
+          completedAt: paidDate ?? toAppIsoDate(),
+          ...(dueDate ? { dueDate } : {}),
           ...linkagePayload,
           ...accountPayload,
           ...(noteInput.trim() ? { note: noteInput.trim() } : {}),
@@ -408,6 +417,17 @@ export const ChecklistAddMovementForm = React.memo(function ChecklistAddMovement
         <MovementFrequencyField
           persistMonthly={persistMonthly}
           onChange={setPersistMonthly}
+          testIDPrefix="add-movement"
+        />
+
+        {/* Visible timely payment date and payment date pickers (ADR 0047) */}
+        <MovementDatesFields
+          movementType={movementType}
+          monthKey={monthKey}
+          dueDate={dueDate}
+          onChangeDueDate={setDueDate}
+          paidDate={paidDate}
+          onChangePaidDate={setPaidDate}
           testIDPrefix="add-movement"
         />
 

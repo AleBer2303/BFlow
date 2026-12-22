@@ -28,6 +28,7 @@ export const AnalyticsTab = React.memo(function AnalyticsTab(): React.JSX.Elemen
   const availableMonths = useTabStore((state) => state.availableMonths);
   const entries = useTabStore((state) => state.entries);
   const closedSnapshots = useTabStore((state) => state.closedSnapshots);
+  const financialAccounts = useTabStore((state) => state.financialAccounts);
   const budget = useBudgetSummary();
   const checklist = useChecklistProgress();
   const debtSummary = useDebtSummary();
@@ -88,6 +89,7 @@ export const AnalyticsTab = React.memo(function AnalyticsTab(): React.JSX.Elemen
         history={history}
         budget={budget}
         entries={entries}
+        financialAccounts={financialAccounts}
         hasClosedMonths={Object.keys(closedSnapshots).length > 0}
       />
     </View>

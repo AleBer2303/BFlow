@@ -15,12 +15,14 @@ import {
   RevealDown,
   useBFlowTheme,
 } from '../../../design-system';
-import type {
-  Concept,
-  Debt,
-  FinancialAccount,
-  MonthEntry,
-  SavingsBucket,
+import {
+  formatIsoDateLabelEs,
+  formatIsoDateShortEs,
+  type Concept,
+  type Debt,
+  type FinancialAccount,
+  type MonthEntry,
+  type SavingsBucket,
 } from '../../../domain';
 import type { InitialOnboardingConfigInput } from '../../budget/store/useBudgetStore';
 import { describeAccountLink } from '../../checklist/components/AccountLinkFields';
@@ -82,6 +84,8 @@ function OnboardingIncomesList({
             {[
               inc.group === 'fixed' ? 'Ingreso fijo' : 'Ingreso variable',
               inc.persistMonthly ? 'Cada mes' : 'Solo este mes',
+              inc.dueDate ? `Oportuno: ${formatIsoDateShortEs(inc.dueDate)}` : null,
+              inc.completedAt ? `Recibido: ${formatIsoDateLabelEs(inc.completedAt)}` : null,
               linkedAccountText(formAccounts, 'income', inc.accountKey, undefined),
             ]
               .filter(Boolean)
@@ -132,6 +136,8 @@ function OnboardingExpensesList({
               {[
                 exp.group === 'fixed' ? 'Gasto fijo' : 'Gasto variable',
                 exp.persistMonthly ? 'Cada mes' : 'Solo este mes',
+                exp.dueDate ? `Oportuno: ${formatIsoDateShortEs(exp.dueDate)}` : null,
+                exp.completedAt ? `Pagado: ${formatIsoDateLabelEs(exp.completedAt)}` : null,
                 linkedDebt ? `Abona a: ${linkedDebt}` : null,
                 linkedBucket ? `Aporta a: ${linkedBucket}` : null,
                 linkedAccountText(formAccounts, 'expense', exp.accountKey, exp.accountRole),

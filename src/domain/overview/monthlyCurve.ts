@@ -7,9 +7,16 @@
  * Monetary values stay safe integers.
  */
 
+import { entryAffectsMonthlyCashFlow } from '../accounts/financialAccounts';
 import { assertValidMonthKey } from '../date/monthKey';
 import type { DebtSummaryResult } from '../debts/debtCalculator';
-import type { Concept, DebtPayment, MonthEntry, MonthlyBudgetSummary } from '../models/types';
+import type {
+  Concept,
+  DebtPayment,
+  FinancialAccount,
+  MonthEntry,
+  MonthlyBudgetSummary,
+} from '../models/types';
 import { assertSafeMoneyInteger } from '../money/money';
 import type { MonthlySavingsSummary } from '../savings/savingsCalculator';
 
@@ -33,6 +40,7 @@ export interface MonthlyCurveInput {
   budget: MonthlyBudgetSummary;
   savings: MonthlySavingsSummary;
   debts: Pick<DebtSummaryResult, 'totalRemainingDebt'>;
+  financialAccounts?: readonly FinancialAccount[];
 }
 
 export interface MonthlyCurveSeries {
@@ -176,7 +184,17 @@ function sumPendingDebtInstallments(
 }
 
 export function buildMonthlyCurve(input: MonthlyCurveInput): MonthlyCurve {
-  const { monthKey, todayIso, entries, concepts, debtPayments, budget, savings, debts } = input;
+  const {
+    monthKey,
+    todayIso,
+    entries,
+    concepts,
+    debtPayments,
+    budget,
+    savings,
+    debts,
+    financialAccounts,
+  } = input;
   assertValidMonthKey(monthKey);
 
   const daysInMonth = getDaysInMonth(monthKey);
@@ -184,6 +202,10 @@ export function buildMonthlyCurve(input: MonthlyCurveInput): MonthlyCurve {
   const hasProjection = cutoffDay < daysInMonth;
 
   const conceptsById = new Map(concepts.map((concept) => [concept.id, concept]));
+  const accountsById =
+    financialAccounts && financialAccounts.length > 0
+      ? new Map(financialAccounts.map((account) => [account.id, account]))
+      : undefined;
   const monthEntries = entries.filter((entry) => entry.monthKey === monthKey);
   const completedEntries = monthEntries.filter((entry) => entry.status === 'completed');
   const completedById = new Map(completedEntries.map((entry) => [entry.id, entry]));
@@ -197,15 +219,19 @@ export function buildMonthlyCurve(input: MonthlyCurveInput): MonthlyCurve {
 
   for (const entry of completedEntries) {
     const day = resolveMovementDay(entry.completedAt, monthKey, cutoffDay);
+    const affectsCashFlow = entryAffectsMonthlyCashFlow(entry, accountsById);
     const signedAmount = entry.type === 'income' ? entry.actualAmount : -entry.actualAmount;
 
-    addDelta(entry.type === 'income' ? incomeDeltas : expenseDeltas, day, entry.actualAmount);
-    addDelta(flowDeltas, day, signedAmount);
-    addDelta(
-      savingsDeltas,
-      day,
-      (savings.hasSavingsBucket ? signedAmount : 0) + (contributions.get(entry.id) ?? 0)
-    );
+    if (affectsCashFlow) {
+      addDelta(entry.type === 'income' ? incomeDeltas : expenseDeltas, day, entry.actualAmount);
+      addDelta(flowDeltas, day, signedAmount);
+    }
+    const savingsDelta =
+      (savings.hasSavingsBucket && affectsCashFlow ? signedAmount : 0) +
+      (contributions.get(entry.id) ?? 0);
+    if (savingsDelta !== 0) {
+      addDelta(savingsDeltas, day, savingsDelta);
+    }
   }
 
   for (const payment of debtPayments) {

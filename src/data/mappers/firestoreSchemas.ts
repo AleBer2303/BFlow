@@ -93,6 +93,8 @@ const savingsContributionRuleSchema = z.object({
   onlyWhenCompleted: z.boolean(),
 });
 
+const dayOfMonthSchema = z.number().int().min(1).max(31);
+
 export const conceptSchema: z.ZodType<Concept, unknown> = z.object({
   id: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
@@ -110,6 +112,8 @@ export const conceptSchema: z.ZodType<Concept, unknown> = z.object({
   // ADR 0045: default card or account and the month the concept stops.
   defaultAccountId: z.string().min(1).max(120).optional(),
   defaultAccountRole: z.enum(['purchase', 'payment']).optional(),
+  // ADR 0047: timely payment day inherited by recurring movements.
+  defaultDueDay: dayOfMonthSchema.optional(),
   inactiveFromMonthKey: monthKeyStringSchema.optional(),
   skippedMonthKeys: z.array(monthKeyStringSchema).max(MAX_SKIPPED_MONTH_KEYS).optional(),
   archived: z.boolean(),
@@ -126,6 +130,10 @@ export const monthEntrySchema: z.ZodType<MonthEntry> = z.object({
   plannedAmount: nonNegativeIntSchema,
   actualAmount: nonNegativeIntSchema,
   status: z.enum(['pending', 'completed']),
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'dueDate must be YYYY-MM-DD')
+    .optional(),
   completedAt: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'completedAt must be YYYY-MM-DD')
@@ -135,7 +143,7 @@ export const monthEntrySchema: z.ZodType<MonthEntry> = z.object({
   accountRole: z.enum(['purchase', 'payment']).optional(),
 });
 
-const accountDaySchema = z.number().int().min(1).max(31);
+const accountDaySchema = dayOfMonthSchema;
 
 export const financialAccountSchema: z.ZodType<FinancialAccount> = z.object({
   id: z.string().min(1).max(120),

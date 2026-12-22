@@ -11,7 +11,10 @@ import {
   isConceptSkippedInMonth,
   MAX_SKIPPED_MONTH_KEYS,
   propagateConceptChangeToLaterMonths,
+  registerMovement,
+  uncompleteMovement,
   withConceptAccountDefaults,
+  withConceptDueDayDefault,
   withoutSkippedMonth,
   withSkippedMonth,
   type Concept,
@@ -174,6 +177,71 @@ describe('domain/checklist — propagateConceptChangeToLaterMonths (ADR 0045)', 
     expect(byId.get('2027-02_exp_netflix')).toEqual(pending('2027-02'));
     expect(byId.get('2026-12_exp_gym')?.conceptName).toBe('Gimnasio');
     expect(result.entries).toHaveLength(entries.length);
+  });
+
+  it('inherits, propagates and clears timely payment dates (dueDate / defaultDueDay, ADR 0047)', () => {
+    const withDueDay = withConceptDueDayDefault(netflix, '2026-10-31');
+    expect(withDueDay.defaultDueDay).toBe(31);
+    expect(withConceptDueDayDefault(withDueDay, null).defaultDueDay).toBeUndefined();
+
+    // Planning short months clamps day 31 and never copies completedAt.
+    const febEntries = ensureMonthPlan('2026-02', [withDueDay], []);
+    expect(febEntries[0]).toMatchObject({ status: 'pending', dueDate: '2026-02-28' });
+    expect(febEntries[0]?.completedAt).toBeUndefined();
+
+    // Previous month entry dueDate wins over defaultDueDay.
+    const prevWithDay10: MonthEntry = {
+      ...pending('2026-10'),
+      dueDate: '2026-10-10',
+      status: 'completed',
+      completedAt: '2026-10-09',
+    };
+    const novEntries = ensureMonthPlan('2026-11', [withDueDay], [], [prevWithDay10]);
+    expect(novEntries[0]).toMatchObject({ status: 'pending', dueDate: '2026-11-10' });
+    expect(novEntries[0]?.completedAt).toBeUndefined();
+
+    // Propagating a new dueDay updates later open pending entries and clears with null.
+    const propagated = propagateConceptChangeToLaterMonths({
+      entries: [pending('2026-11'), pending('2026-12'), pending('2027-02')],
+      concept: withDueDay,
+      previousConcept: netflix,
+      fromMonthKey: '2026-11',
+      openMonthKeys: ['2026-11', '2026-12', '2027-02'],
+      changes: { dueDay: 31 },
+    });
+    expect(propagated.updatedEntries.map((e) => e.dueDate)).toEqual([
+      '2026-11-30',
+      '2026-12-31',
+      '2027-02-28',
+    ]);
+
+    const cleared = propagateConceptChangeToLaterMonths({
+      entries: propagated.entries,
+      concept: netflix,
+      previousConcept: withDueDay,
+      fromMonthKey: '2026-11',
+      openMonthKeys: ['2026-11', '2026-12', '2027-02'],
+      changes: { dueDay: null },
+    });
+    expect(cleared.updatedEntries.every((e) => e.dueDate === undefined)).toBe(true);
+
+    // Completing preserves/updates dueDate and uncompleting keeps dueDate while clearing completedAt.
+    const completed = registerMovement(novEntries, [withDueDay], {
+      monthKey: '2026-11',
+      conceptId: netflix.id,
+      actualAmount: 45_000,
+      completedAt: '2026-11-08',
+      dueDate: '2026-11-12',
+    });
+    expect(completed[0]).toMatchObject({
+      status: 'completed',
+      dueDate: '2026-11-12',
+      completedAt: '2026-11-08',
+    });
+
+    const reverted = uncompleteMovement(completed, completed[0]!.id);
+    expect(reverted[0]).toMatchObject({ status: 'pending', dueDate: '2026-11-12' });
+    expect(reverted[0]?.completedAt).toBeUndefined();
   });
 
   it('removes the card from the next months when the movement no longer goes through one', () => {

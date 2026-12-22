@@ -28,6 +28,7 @@ import type {
   Concept,
   Debt,
   DebtPayment,
+  FinancialAccount,
   ProvisionPlan,
   MonthEntry,
   MonthSnapshot,
@@ -505,6 +506,7 @@ export interface MonthlyBalanceChainInput {
   /** The `savingsBuckets` documents, after `dropUnusedLegacyDefaultBuckets`. */
   rawBuckets: readonly SavingsBucket[];
   debtPayments: readonly DebtPayment[];
+  financialAccounts?: readonly FinancialAccount[];
 }
 
 export interface MonthlyBalanceChain {
@@ -624,7 +626,11 @@ function rollSavingsIntoMonth(input: {
   }
 
   const prevBuckets = ensureStandardSavingsBuckets(input.prevBuckets);
-  const prevBudget = calculateMonthlyBudgetSummary(chain.entries, prevMonthKey);
+  const prevBudget = calculateMonthlyBudgetSummary(
+    chain.entries,
+    prevMonthKey,
+    chain.financialAccounts
+  );
   const prevSavings = calculateMonthlySavingsSummary(
     prevBuckets,
     chain.concepts,

@@ -373,6 +373,7 @@ export class InMemoryBudgetRepository implements BudgetRepository {
       debts,
       debtPayments,
       savingsBuckets,
+      financialAccounts: Array.from(this.financialAccounts.values()),
     });
 
     await this.persistMonthCloseResult(uid, monthKey, result);

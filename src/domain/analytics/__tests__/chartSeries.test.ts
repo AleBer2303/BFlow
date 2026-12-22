@@ -434,6 +434,109 @@ describe('buildExpenseDistribution', () => {
     expect(() => buildExpenseDistribution([], '2026-10', 0)).toThrow(RangeError);
   });
 
+  it('excludes credit purchases and debit expenses from distribution and history (ADR 0046)', () => {
+    const accounts = [
+      {
+        id: 'acc_visa',
+        type: 'credit' as const,
+        name: 'Visa',
+        institution: 'Banco',
+        openingBalance: 0,
+        openingMonthKey: '2026-10',
+        creditLimit: 2_000_000,
+      },
+      {
+        id: 'acc_debit',
+        type: 'debit' as const,
+        name: 'Corriente',
+        institution: 'Banco',
+        openingBalance: 500_000,
+        openingMonthKey: '2026-10',
+        debitKind: 'checking' as const,
+      },
+    ];
+    const entries: MonthEntry[] = [
+      {
+        id: 'inc_1',
+        monthKey: '2026-10',
+        conceptId: 'inc_sal',
+        conceptName: 'Salario',
+        type: 'income',
+        group: 'fixed',
+        plannedAmount: 2_000_000,
+        actualAmount: 2_000_000,
+        status: 'completed',
+      },
+      {
+        id: 'exp_cash',
+        monthKey: '2026-10',
+        conceptId: 'exp_rent',
+        conceptName: 'Arriendo',
+        type: 'expense',
+        group: 'fixed',
+        plannedAmount: 800_000,
+        actualAmount: 800_000,
+        status: 'completed',
+      },
+      {
+        id: 'exp_cc_buy',
+        monthKey: '2026-10',
+        conceptId: 'exp_shoes',
+        conceptName: 'Zapatos',
+        type: 'expense',
+        group: 'variable',
+        plannedAmount: 250_000,
+        actualAmount: 250_000,
+        status: 'completed',
+        accountId: 'acc_visa',
+        accountRole: 'purchase',
+      },
+      {
+        id: 'exp_debit',
+        monthKey: '2026-10',
+        conceptId: 'exp_food',
+        conceptName: 'Mercado',
+        type: 'expense',
+        group: 'variable',
+        plannedAmount: 150_000,
+        actualAmount: 150_000,
+        status: 'completed',
+        accountId: 'acc_debit',
+      },
+      {
+        id: 'exp_cc_pay',
+        monthKey: '2026-10',
+        conceptId: 'exp_visa_pay',
+        conceptName: 'Pago Visa',
+        type: 'expense',
+        group: 'variable',
+        plannedAmount: 100_000,
+        actualAmount: 100_000,
+        status: 'completed',
+        accountId: 'acc_visa',
+        accountRole: 'payment',
+      },
+    ];
+
+    const budget = calculateMonthlyBudgetSummary(entries, '2026-10', accounts);
+    const distribution = buildExpenseDistribution(entries, '2026-10', 5, accounts);
+    expect(distribution.total).toBe(budget.paidExpenses + budget.pendingExpenses);
+    expect(distribution.total).toBe(900_000);
+    expect(distribution.slices.map((s) => s.label)).toEqual(['Arriendo', 'Pago Visa']);
+
+    const [point] = buildMonthlyHistory(
+      sampleMonthInput({
+        entries,
+        financialAccounts: accounts,
+      })
+    );
+    expect(point).toMatchObject({
+      receivedIncome: 2_000_000,
+      paidExpenses: 900_000,
+      netCashFlow: 1_100_000,
+    });
+  });
+
   it('refuses non-integer money', () => {
     const entry: MonthEntry = {
       id: 'x',

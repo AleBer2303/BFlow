@@ -32,6 +32,7 @@ import {
 import type { EditEntryUpdates } from '../../budget/store/useBudgetStore';
 import {
   MovementAmountField,
+  MovementDatesFields,
   MovementFrequencyField,
   MovementOptionalFields,
 } from './MovementFormFields';
@@ -92,6 +93,10 @@ export const ChecklistEditEntryForm = React.memo(function ChecklistEditEntryForm
   const [editAccountRole, setEditAccountRole] = useState<AccountMovementRole>(
     () => entry?.accountRole ?? 'purchase'
   );
+  const initialDueDate = entry?.dueDate ?? null;
+  const initialPaidDate = entry?.status === 'completed' ? (entry.completedAt ?? null) : null;
+  const [editDueDate, setEditDueDate] = useState<string | null>(() => initialDueDate);
+  const [editPaidDate, setEditPaidDate] = useState<string | null>(() => initialPaidDate);
   const [editError, setEditError] = useState<string | null>(null);
 
   const isEditingExpense = entry?.type !== 'income';
@@ -121,6 +126,9 @@ export const ChecklistEditEntryForm = React.memo(function ChecklistEditEntryForm
         ...(financialAccounts.length > 0
           ? { accountId: editAccountId, accountRole: editAccountRole }
           : {}),
+        // ADR 0047: only send date updates when changed; null clears the date.
+        ...(editDueDate !== initialDueDate ? { dueDate: editDueDate } : {}),
+        ...(editPaidDate !== initialPaidDate ? { completedAt: editPaidDate } : {}),
         ...(editNoteInput.trim() ? { note: editNoteInput.trim() } : {}),
       });
     }
@@ -224,6 +232,17 @@ export const ChecklistEditEntryForm = React.memo(function ChecklistEditEntryForm
         <MovementFrequencyField
           persistMonthly={editPersistMonthly}
           onChange={setEditPersistMonthly}
+          testIDPrefix="edit-entry"
+        />
+
+        {/* Visible timely payment date and payment date pickers (ADR 0047) */}
+        <MovementDatesFields
+          movementType={editMovementType}
+          monthKey={entry?.monthKey ?? ''}
+          dueDate={editDueDate}
+          onChangeDueDate={setEditDueDate}
+          paidDate={editPaidDate}
+          onChangePaidDate={setEditPaidDate}
           testIDPrefix="edit-entry"
         />
 

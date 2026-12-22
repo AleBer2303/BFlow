@@ -118,3 +118,97 @@ export function formatMonthKeyLabelEs(monthKey: string): string {
   const monthIdx = Number(monthStr) - 1;
   return `${MONTH_NAMES_ES[monthIdx]} ${yearStr}`;
 }
+
+const ISO_DATE_REGEX = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+const MONTH_SHORT_LOWER_ES = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+] as const;
+
+/** True when `value` is a real calendar date in `YYYY-MM-DD` format (rejects e.g. 2026-02-31). */
+export function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_REGEX.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+/** Returns a trimmed valid `YYYY-MM-DD` date, or `undefined` for empty/invalid inputs. */
+export function normalizeIsoDate(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return isValidIsoDate(trimmed) ? trimmed : undefined;
+}
+
+/** Extracts the calendar day (`1..31`) from a valid `YYYY-MM-DD` string, or `undefined`. */
+export function extractDayOfMonthFromIsoDate(
+  isoDate: string | null | undefined
+): number | undefined {
+  const valid = normalizeIsoDate(isoDate);
+  if (!valid) return undefined;
+  return Number(valid.slice(8, 10));
+}
+
+/**
+ * Resolves `dayOfMonth` (`1..31`) inside `monthKey` (`YYYY-MM`), clamping to the month's last
+ * day for short months (e.g. day 31 in `2026-02` → `2026-02-28`, in `2024-02` → `2024-02-29`).
+ */
+export function resolveIsoDateInMonth(monthKey: string, dayOfMonth: number): string {
+  assertValidMonthKey(monthKey);
+  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
+    throw new RangeError(`Invalid dayOfMonth ${dayOfMonth} (expected integer 1..31)`);
+  }
+  const year = Number(monthKey.slice(0, 4));
+  const month = Number(monthKey.slice(5, 7));
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const clampedDay = Math.min(dayOfMonth, maxDay);
+  return `${monthKey}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+/** Formats `"2026-10-15"` → `"15 oct 2026"`. Falls back to the raw string if not ISO. */
+export function formatIsoDateLabelEs(isoDate: string): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const year = isoDate.slice(0, 4);
+  const monthIdx = Number(isoDate.slice(5, 7)) - 1;
+  const day = Number(isoDate.slice(8, 10));
+  return `${day} ${MONTH_SHORT_LOWER_ES[monthIdx] ?? ''} ${year}`.trim();
+}
+
+/** Formats `"2026-10-15"` → `"15 oct"`. Falls back to the raw string if not ISO. */
+export function formatIsoDateShortEs(isoDate: string): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const monthIdx = Number(isoDate.slice(5, 7)) - 1;
+  const day = Number(isoDate.slice(8, 10));
+  return `${day} ${MONTH_SHORT_LOWER_ES[monthIdx] ?? ''}`.trim();
+}
+
+/**
+ * Initial date shown when opening a date picker for an empty field: today when browsing the
+ * current month, or the first day of `monthKey` when browsing another month.
+ */
+export function defaultPickerIsoDate(
+  monthKey?: string,
+  todayIso: string = toAppIsoDate()
+): string {
+  if (monthKey && isValidMonthKey(monthKey)) {
+    return todayIso.slice(0, 7) === monthKey ? todayIso : `${monthKey}-01`;
+  }
+  return todayIso;
+}

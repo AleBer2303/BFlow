@@ -390,4 +390,74 @@ describe('InitialAccountSetupView steps (CC-01)', () => {
       expect.objectContaining({ name: 'Abono tarjeta', targetDebtKey: null }),
     ]);
   });
+
+  it.each(PLATFORM_SKIN_IDS)(
+    'captures timely payment date and payment date for onboarding incomes and expenses (%s skin, ADR 0047)',
+    (skin) => {
+      const { onCompleteSetup } = renderSetup({ defaultMonthKey: '2026-10' }, skin);
+
+      // Income with both timely payment date and receipt date
+      fireEvent.press(screen.getByTestId('onboarding-toggle-add-movement'));
+      fireEvent.press(screen.getByTestId('modal-type-income'));
+      fireEvent.changeText(screen.getByTestId('movement-amount-input'), '3500000');
+      fireEvent.changeText(screen.getByTestId('custom-concept-name-input'), 'Salario');
+      fireEvent.press(screen.getByTestId('custom-group-fixed'));
+
+      fireEvent.press(screen.getByTestId('add-movement-due-date-trigger'));
+      fireEvent(
+        screen.getByTestId('add-movement-due-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 20, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('add-movement-due-date-picker-confirm'));
+
+      fireEvent.press(screen.getByTestId('add-movement-paid-date-trigger'));
+      fireEvent(
+        screen.getByTestId('add-movement-paid-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 19, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('add-movement-paid-date-picker-confirm'));
+      fireEvent.press(screen.getByTestId('submit-movement-button'));
+
+      expect(screen.getByTestId('onboarding-income-item-0')).toHaveTextContent(
+        /Oportuno: 20 oct · Recibido: 19 oct 2026/
+      );
+
+      // Expense with only timely payment date (remains pending)
+      fireEvent.press(screen.getByTestId('onboarding-toggle-add-movement'));
+      fireEvent.changeText(screen.getByTestId('movement-amount-input'), '900000');
+      fireEvent.changeText(screen.getByTestId('custom-concept-name-input'), 'Arriendo');
+      fireEvent.press(screen.getByTestId('custom-group-fixed'));
+
+      fireEvent.press(screen.getByTestId('add-movement-due-date-trigger'));
+      fireEvent(
+        screen.getByTestId('add-movement-due-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 5, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('add-movement-due-date-picker-confirm'));
+      fireEvent.press(screen.getByTestId('submit-movement-button'));
+
+      expect(screen.getByTestId('onboarding-expense-item-0')).toHaveTextContent(/Oportuno: 5 oct/);
+
+      fireEvent.press(screen.getByTestId('complete-initial-setup-button'));
+      const config = onCompleteSetup.mock.calls[0]?.[0];
+      expect(config?.incomes[0]).toMatchObject({
+        name: 'Salario',
+        dueDate: '2026-10-20',
+        completedAt: '2026-10-19',
+        completed: true,
+      });
+      expect(config?.expenses[0]).toMatchObject({
+        name: 'Arriendo',
+        dueDate: '2026-10-05',
+      });
+      expect(config?.expenses[0]?.completedAt).toBeUndefined();
+      expect(config?.expenses[0]?.completed).toBeUndefined();
+    }
+  );
 });

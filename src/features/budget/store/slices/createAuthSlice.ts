@@ -14,8 +14,10 @@ import {
   annualToMonthlyRate,
   applyEntryAccountLink,
   buildDebtPaymentsForInstallment,
+  extractDayOfMonthFromIsoDate,
   getMonthNumberFromMonthKey,
   monthlyToAnnualRate,
+  normalizeIsoDate,
   toAppIsoDate,
   toAppMonthKey,
   toSlugId,
@@ -297,6 +299,9 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
 
       const slug = toSlugId(trimmedName);
       const conceptId = `inc_${slug || orderCounter}_${orderCounter}`;
+      const dueDate = normalizeIsoDate(inc.dueDate);
+      const defaultDueDay = extractDayOfMonthFromIsoDate(dueDate);
+      const completedAt = normalizeIsoDate(inc.completedAt);
       const concept: Concept = {
         id: conceptId,
         name: trimmedName,
@@ -309,10 +314,11 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
         allowMultiplePerMonth: false,
         archived: false,
         order: orderCounter++,
+        ...(defaultDueDay !== undefined ? { defaultDueDay } : {}),
       };
       concepts.push(concept);
 
-      const isCompleted = inc.completed === true;
+      const isCompleted = completedAt !== undefined || inc.completed === true;
       entries.push(
         linkEntryToAccount(
           {
@@ -325,7 +331,8 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
             plannedAmount: safeAmount,
             actualAmount: safeAmount,
             status: isCompleted ? 'completed' : 'pending',
-            ...(isCompleted ? { completedAt: toAppIsoDate() } : {}),
+            ...(dueDate ? { dueDate } : {}),
+            ...(isCompleted ? { completedAt: completedAt ?? toAppIsoDate() } : {}),
           },
           inc.accountKey
         )
@@ -347,6 +354,9 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
         explicitlyLinkedDebtIds.add(linkedDebt.id);
       }
 
+      const dueDate = normalizeIsoDate(exp.dueDate);
+      const defaultDueDay = extractDayOfMonthFromIsoDate(dueDate);
+      const completedAt = normalizeIsoDate(exp.completedAt);
       const concept: Concept = {
         id: conceptId,
         name: trimmedName,
@@ -359,6 +369,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
         allowMultiplePerMonth: false,
         archived: false,
         order: orderCounter++,
+        ...(defaultDueDay !== undefined ? { defaultDueDay } : {}),
         ...(linkedDebt
           ? {
               linkedDebtGroup: linkedDebt.groupKey,
@@ -376,7 +387,7 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
       };
       concepts.push(concept);
 
-      const isCompleted = exp.completed === true;
+      const isCompleted = completedAt !== undefined || exp.completed === true;
       const entry: MonthEntry = linkEntryToAccount(
         {
           id: `${monthKey}_${conceptId}`,
@@ -388,7 +399,8 @@ export const createAuthSlice: SliceCreator<AuthSlice> = (set, get) => {
           plannedAmount: safeAmount,
           actualAmount: safeAmount,
           status: isCompleted ? 'completed' : 'pending',
-          ...(isCompleted ? { completedAt: toAppIsoDate() } : {}),
+          ...(dueDate ? { dueDate } : {}),
+          ...(isCompleted ? { completedAt: completedAt ?? toAppIsoDate() } : {}),
         },
         exp.accountKey,
         exp.accountRole

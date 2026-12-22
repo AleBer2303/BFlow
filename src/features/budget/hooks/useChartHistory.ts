@@ -42,6 +42,7 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
   const debtsByMonth = useTabStore((state) => state.debtsByMonth);
   const savingsBucketsByMonth = useTabStore((state) => state.savingsBucketsByMonth);
   const closedSnapshots = useTabStore((state) => state.closedSnapshots);
+  const financialAccounts = useTabStore((state) => state.financialAccounts);
 
   return useMemo(
     () =>
@@ -54,6 +55,7 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
         debtsByMonth,
         savingsBucketsByMonth,
         closedSnapshots,
+        financialAccounts,
       }),
     [
       activeMonthKey,
@@ -64,6 +66,7 @@ export function useChartHistory(): readonly MonthlyHistoryPoint[] {
       debtsByMonth,
       savingsBucketsByMonth,
       closedSnapshots,
+      financialAccounts,
     ]
   );
 }

@@ -346,6 +346,10 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       });
     }
 
+    const financialAccounts = safeParseList(
+      financialAccountsSnap.docs,
+      parseFinancialAccountFromFirestore
+    );
     const { entries, entriesByMonth } = withPlannedOpenMonths(
       storedEntries,
       availableMonths,
@@ -361,6 +365,7 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       currentDebts,
       rawBuckets,
       debtPayments,
+      financialAccounts,
     });
 
     return {
@@ -373,10 +378,7 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       savingsBucketsByMonth: balances.savingsBucketsByMonth,
       provisionPlan: resolveProvisionPlan(reads.planRead.data),
       closedSnapshots,
-      financialAccounts: safeParseList(
-        financialAccountsSnap.docs,
-        parseFinancialAccountFromFirestore
-      ),
+      financialAccounts,
       needsOnboarding,
       dataRevision: userDocumentSync.existingDataRevision ?? generateDataRevision(),
       historySyncedAt,
@@ -756,7 +758,14 @@ export class FirestoreBudgetRepository implements BudgetRepository {
     monthKey: string,
     closedAtIso = new Date().toISOString()
   ): Promise<CloseMonthResult> {
-    const workspace = await this.loadMonthWorkspace(uid, monthKey);
+    const [workspace, financialAccountsSnap] = await Promise.all([
+      this.loadMonthWorkspace(uid, monthKey),
+      getDocs(collection(this.db, 'users', uid, 'financialAccounts')),
+    ]);
+    const financialAccounts = safeParseList(
+      financialAccountsSnap.docs,
+      parseFinancialAccountFromFirestore
+    );
     const result = closeMonthAndRollover({
       closingMonthKey: monthKey,
       closedAtIso,
@@ -765,6 +774,7 @@ export class FirestoreBudgetRepository implements BudgetRepository {
       debts: workspace.debts,
       debtPayments: workspace.debtPayments,
       savingsBuckets: workspace.savingsBuckets,
+      financialAccounts,
     });
 
     await this.persistMonthCloseResult(uid, monthKey, result);

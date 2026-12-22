@@ -4,7 +4,10 @@
  */
 
 import { FirestoreBudgetRepository } from '../../../../data/repositories/budgetRepository';
-import { calculateFinancialAccountsSummary } from '../../../../domain';
+import {
+  calculateFinancialAccountsSummary,
+  calculateMonthlyBudgetSummary,
+} from '../../../../domain';
 import { DEMO_USER, type BFlowAuthUser } from '../../../../platform/auth/authAdapter';
 import {
   cancelPendingPersistedAccountSave,
@@ -160,6 +163,7 @@ describe('store/accounts — credit cards and debit accounts (ADR 0034)', () => 
       type: 'expense',
       group: 'variable',
       amount: 150_000,
+      completedAt: '2026-10-15',
       accountId: visa.id,
     });
     await useBudgetStore.getState().createCustomConceptAndMovement({
@@ -168,6 +172,7 @@ describe('store/accounts — credit cards and debit accounts (ADR 0034)', () => 
       type: 'expense',
       group: 'variable',
       amount: 120_000,
+      completedAt: '2026-10-16',
       accountId: visa.id,
       accountRole: 'payment',
     });
@@ -188,6 +193,149 @@ describe('store/accounts — credit cards and debit accounts (ADR 0034)', () => 
       paidThisMonth: 120_000,
       closingBalance: 230_000,
     });
+
+    // ADR 0046: only the 120k payment to the credit card subtracts from net cash flow; the 150k purchase does not.
+    const budget = calculateMonthlyBudgetSummary(
+      state.entries,
+      '2026-10',
+      state.financialAccounts
+    );
+    expect(budget.paidExpenses).toBe(2_920_000 + 120_000);
+    expect(budget.netCashFlow).toBe(1_080_000 - 120_000);
+  });
+
+  it('discounts a debit expense only from the account balance and preserves net cash flow on month close (ADR 0046)', async () => {
+    const nomina = await createNomina();
+    await useBudgetStore.getState().createCustomConceptAndMovement({
+      monthKey: '2026-10',
+      name: 'Compra desde ahorros',
+      type: 'expense',
+      group: 'variable',
+      amount: 250_000,
+      completedAt: '2026-10-15',
+      accountId: nomina.id,
+    });
+
+    const state = useBudgetStore.getState();
+    const accountsSummary = calculateFinancialAccountsSummary(
+      state.financialAccounts,
+      state.entries,
+      '2026-10'
+    );
+    expect(accountsSummary.debit).toEqual({
+      spentThisMonth: 250_000,
+      paidThisMonth: 0,
+      closingBalance: 750_000,
+    });
+
+    const budget = calculateMonthlyBudgetSummary(
+      state.entries,
+      '2026-10',
+      state.financialAccounts
+    );
+    expect(budget.paidExpenses).toBe(2_920_000);
+    expect(budget.netCashFlow).toBe(1_080_000);
+
+    await useBudgetStore.getState().closeCurrentMonth('2026-10-31T23:59:00.000Z');
+    const snapshot = useBudgetStore.getState().closedSnapshots['2026-10'];
+    expect(snapshot?.budget.netCashFlow).toBe(1_080_000);
+  });
+
+  it('creates new movements as pending by default unless completedAt is provided, and inherits dueDate across months (ADR 0047)', async () => {
+    await useBudgetStore.getState().createCustomConceptAndMovement({
+      monthKey: '2026-10',
+      name: 'Arriendo',
+      type: 'expense',
+      group: 'fixed',
+      amount: 900_000,
+      dueDate: '2026-10-31',
+    });
+
+    const created = useBudgetStore.getState().entries.find((e) => e.conceptName === 'Arriendo');
+    const concept = useBudgetStore.getState().concepts.find((c) => c.name === 'Arriendo');
+    expect(created).toMatchObject({
+      status: 'pending',
+      dueDate: '2026-10-31',
+    });
+    expect(created?.completedAt).toBeUndefined();
+    expect(concept?.defaultDueDay).toBe(31);
+
+    // Closing October rolls the recurring timely payment day into November (clamped to day 30).
+    await useBudgetStore.getState().closeCurrentMonth('2026-10-31T23:59:00.000Z');
+    const novEntry = useBudgetStore
+      .getState()
+      .entries.find((e) => e.monthKey === '2026-11' && e.conceptName === 'Arriendo');
+    expect(novEntry).toMatchObject({ status: 'pending', dueDate: '2026-11-30' });
+    expect(novEntry?.completedAt).toBeUndefined();
+
+    // Editing a pending movement to add completedAt marks it completed; clearing it returns it to pending.
+    await useBudgetStore.getState().editEntry(novEntry!.id, {
+      conceptName: 'Arriendo',
+      actualAmount: 900_000,
+      completedAt: '2026-11-28',
+      dueDate: '2026-11-29',
+    });
+    let edited = useBudgetStore.getState().entries.find((e) => e.id === novEntry!.id);
+    expect(edited).toMatchObject({
+      status: 'completed',
+      completedAt: '2026-11-28',
+      dueDate: '2026-11-29',
+    });
+
+    await useBudgetStore.getState().editEntry(novEntry!.id, {
+      conceptName: 'Arriendo',
+      actualAmount: 900_000,
+      completedAt: null,
+      dueDate: null,
+    });
+    edited = useBudgetStore.getState().entries.find((e) => e.id === novEntry!.id);
+    expect(edited?.status).toBe('pending');
+    expect(edited?.completedAt).toBeUndefined();
+    expect(edited?.dueDate).toBeUndefined();
+  });
+
+  it('persists onboarding timely payment dates, payment dates and pending defaults (ADR 0047)', async () => {
+    await useBudgetStore.getState().completeInitialAccountSetup({
+      monthKey: '2026-10',
+      incomes: [
+        {
+          name: 'Salario',
+          amountCop: 3_000_000,
+          group: 'fixed',
+          persistMonthly: true,
+          dueDate: '2026-10-20',
+          completedAt: '2026-10-19',
+        },
+      ],
+      expenses: [
+        {
+          name: 'Internet',
+          amountCop: 100_000,
+          group: 'fixed',
+          persistMonthly: true,
+          dueDate: '2026-10-08',
+        },
+      ],
+      debts: [],
+      savingsBuckets: [],
+    });
+
+    const state = useBudgetStore.getState();
+    const salaryEntry = state.entries.find((e) => e.conceptName === 'Salario');
+    const internetEntry = state.entries.find((e) => e.conceptName === 'Internet');
+    const internetConcept = state.concepts.find((c) => c.name === 'Internet');
+
+    expect(salaryEntry).toMatchObject({
+      status: 'completed',
+      dueDate: '2026-10-20',
+      completedAt: '2026-10-19',
+    });
+    expect(internetEntry).toMatchObject({
+      status: 'pending',
+      dueDate: '2026-10-08',
+    });
+    expect(internetEntry?.completedAt).toBeUndefined();
+    expect(internetConcept?.defaultDueDay).toBe(8);
   });
 
   it('links a completed existing movement to a debit account and edits or removes the link', async () => {

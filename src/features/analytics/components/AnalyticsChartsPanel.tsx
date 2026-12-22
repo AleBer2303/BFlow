@@ -36,6 +36,7 @@ import {
   buildMonthComparison,
   buildPaidVsPendingSplit,
   formatMonthKeyLabelEs,
+  type FinancialAccount,
   type MonthEntry,
   type MonthlyBudgetSummary,
   type MonthlyHistoryPoint,
@@ -47,6 +48,7 @@ export interface AnalyticsChartsPanelProps {
   history: readonly MonthlyHistoryPoint[];
   budget: MonthlyBudgetSummary;
   entries: readonly MonthEntry[];
+  financialAccounts?: readonly FinancialAccount[];
   /** True once any month has been closed: the copy stops inviting to close the first one. */
   hasClosedMonths: boolean;
 }
@@ -63,6 +65,7 @@ export function AnalyticsChartsPanel({
   history,
   budget,
   entries,
+  financialAccounts,
   hasClosedMonths,
 }: AnalyticsChartsPanelProps): React.JSX.Element {
   const { colors, spacing } = useBFlowTheme();
@@ -109,8 +112,8 @@ export function AnalyticsChartsPanel({
 
   const split = useMemo(() => buildPaidVsPendingSplit(budget), [budget]);
   const distribution = useMemo(
-    () => buildExpenseDistribution(entries, activeMonthKey),
-    [entries, activeMonthKey]
+    () => buildExpenseDistribution(entries, activeMonthKey, undefined, financialAccounts),
+    [entries, activeMonthKey, financialAccounts]
   );
   const comparison = useMemo(() => buildMonthComparison(history), [history]);
 

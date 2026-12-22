@@ -110,6 +110,42 @@ export function resolveAccountMovementEffect(
   return entry.accountRole === 'payment' ? 'paid' : 'spent';
 }
 
+function lookupFinancialAccount(
+  accountId: string,
+  financialAccounts: readonly FinancialAccount[] | ReadonlyMap<string, FinancialAccount>
+): FinancialAccount | undefined {
+  if ('get' in financialAccounts) {
+    return financialAccounts.get(accountId);
+  }
+  return financialAccounts.find((a) => a.id === accountId);
+}
+
+/**
+ * Whether `entry` enters the monthly cash flow and budget totals (`receivedIncome`,
+ * `paidExpenses`, `pendingExpenses`, `netCashFlow`, `projectedNetFlow`; ADR 0046).
+ *
+ * - Unlinked movements (or links to a deleted/unknown account) always affect cash flow.
+ * - Credit card purchases (`expense` without `accountRole: 'payment'`) only reduce available
+ *   credit and increase what is owed; payments to the card (`payment`) do leave cash flow.
+ * - Credit card refunds/credits (`income` on a credit card) lower what is owed without adding
+ *   to monthly income or cash flow.
+ * - Debit/savings expenses come out of the account balance directly, not monthly cash flow;
+ *   debit/savings incomes still count as received income and cash flow.
+ */
+export function entryAffectsMonthlyCashFlow(
+  entry: Pick<MonthEntry, 'type' | 'accountId' | 'accountRole'>,
+  financialAccounts?: readonly FinancialAccount[] | ReadonlyMap<string, FinancialAccount>
+): boolean {
+  if (!entry.accountId || !financialAccounts) return true;
+  const account = lookupFinancialAccount(entry.accountId, financialAccounts);
+  if (!account) return true;
+
+  if (account.type === 'credit') {
+    return entry.type === 'expense' && entry.accountRole === 'payment';
+  }
+  return entry.type === 'income';
+}
+
 /** Signed change of the stored balance (debit) or the amount owed (credit) for an effect. */
 function signedBalanceDelta(
   type: FinancialAccountType,

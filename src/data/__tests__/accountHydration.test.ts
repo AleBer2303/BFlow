@@ -358,6 +358,80 @@ describe('accountHydration (Fase 4, CC-01; ADR 0037)', () => {
       expect(chain.savingsBucketsByMonth['2026-11']?.every((b) => b.monthKey === '2026-11')).toBe(true);
     });
 
+    it('isolates credit purchases and debit expenses when chaining savings into the next month (ADR 0046)', () => {
+      const accounts = [
+        {
+          id: 'acc_visa',
+          type: 'credit' as const,
+          name: 'Visa',
+          institution: 'Banco',
+          openingBalance: 0,
+          openingMonthKey: '2026-10',
+          creditLimit: 2_000_000,
+        },
+        {
+          id: 'acc_debit',
+          type: 'debit' as const,
+          name: 'Corriente',
+          institution: 'Banco',
+          openingBalance: 1_000_000,
+          openingMonthKey: '2026-10',
+          debitKind: 'checking' as const,
+        },
+      ];
+      const entries = [
+        {
+          id: '2026-10_inc',
+          monthKey: '2026-10',
+          conceptId: 'inc_sal',
+          conceptName: 'Salario',
+          type: 'income' as const,
+          group: 'fixed' as const,
+          plannedAmount: 1_000_000,
+          actualAmount: 1_000_000,
+          status: 'completed' as const,
+        },
+        {
+          id: '2026-10_cc',
+          monthKey: '2026-10',
+          conceptId: 'exp_cc',
+          conceptName: 'Compra Visa',
+          type: 'expense' as const,
+          group: 'variable' as const,
+          plannedAmount: 400_000,
+          actualAmount: 400_000,
+          status: 'completed' as const,
+          accountId: 'acc_visa',
+          accountRole: 'purchase' as const,
+        },
+        {
+          id: '2026-10_debit',
+          monthKey: '2026-10',
+          conceptId: 'exp_debit',
+          conceptName: 'Gasto débito',
+          type: 'expense' as const,
+          group: 'variable' as const,
+          plannedAmount: 250_000,
+          actualAmount: 250_000,
+          status: 'completed' as const,
+          accountId: 'acc_debit',
+        },
+      ];
+      const chain = chainMonthlyBalances({
+        availableMonths: ['2026-10', '2026-11'],
+        closedSnapshots: {},
+        concepts: [],
+        entries,
+        entriesByMonth: new Map([['2026-10', entries]]),
+        currentDebts: [],
+        rawBuckets: [{ id: 'savings', name: 'Ahorros', openingBalance: 500_000 }],
+        debtPayments: [],
+        financialAccounts: accounts,
+      });
+      const novSavings = chain.savingsBucketsByMonth['2026-11']?.find((b) => b.id === 'savings');
+      expect(novSavings?.openingBalance).toBe(1_500_000);
+    });
+
     it('honors a direct edit of the debt in the month', () => {
       const { sample } = closeSampleMonth();
       const novemberOpening = chainMonthlyBalances({

@@ -2,6 +2,10 @@ import {
   applyEntryAccountLink,
   calculateFinancialAccountMonthSummary,
   calculateFinancialAccountsSummary,
+  calculateMonthlyBudgetSummary,
+  calculateMonthlySavingsSummary,
+  closeMonthAndRollover,
+  entryAffectsMonthlyCashFlow,
   filterFinancialAccountsByScope,
   financialAccountKindLabel,
   formatFinancialAccountLabel,
@@ -355,6 +359,176 @@ describe('domain/accounts — credit cards and debit accounts (ADR 0034)', () =>
       expect(() =>
         calculateFinancialAccountMonthSummary(hugeAccount, [deposit], '2026-10')
       ).toThrow(TypeError);
+    });
+  });
+
+  describe('entryAffectsMonthlyCashFlow and budget isolation (ADR 0046)', () => {
+    const CHECKING: FinancialAccount = {
+      id: 'acc_checking',
+      type: 'debit',
+      name: 'Cuenta corriente',
+      institution: 'Banco Tres',
+      openingBalance: 800_000,
+      openingMonthKey: '2026-10',
+      debitKind: 'checking',
+    };
+    const accounts = [VISA, NOMINA, CHECKING];
+    const accountsMap = new Map(accounts.map((a) => [a.id, a]));
+
+    it('evaluates every account/type/role combination consistently for arrays and maps', () => {
+      const cases: Array<[Partial<MonthEntry>, boolean]> = [
+        [{ type: 'expense' }, true],
+        [{ type: 'income' }, true],
+        [{ type: 'expense', accountId: 'acc_deleted' }, true],
+        [{ type: 'expense', accountId: VISA.id, accountRole: 'purchase' }, false],
+        [{ type: 'expense', accountId: VISA.id }, false],
+        [{ type: 'expense', accountId: VISA.id, accountRole: 'payment' }, true],
+        [{ type: 'income', accountId: VISA.id }, false],
+        [{ type: 'expense', accountId: NOMINA.id }, false],
+        [{ type: 'expense', accountId: CHECKING.id }, false],
+        [{ type: 'income', accountId: NOMINA.id }, true],
+        [{ type: 'income', accountId: CHECKING.id }, true],
+      ];
+
+      for (const [partial, expected] of cases) {
+        const movement = entry(partial);
+        expect(entryAffectsMonthlyCashFlow(movement, accounts)).toBe(expected);
+        expect(entryAffectsMonthlyCashFlow(movement, accountsMap)).toBe(expected);
+      }
+      expect(entryAffectsMonthlyCashFlow(entry({ accountId: VISA.id }))).toBe(true);
+    });
+
+    it('keeps credit purchases, debit expenses and credit refunds out of cash flow, projections and close', () => {
+      const entries: MonthEntry[] = [
+        entry({ type: 'income', group: 'fixed', plannedAmount: 4_000_000, actualAmount: 4_000_000 }),
+        entry({
+          type: 'income',
+          group: 'variable',
+          plannedAmount: 500_000,
+          actualAmount: 500_000,
+          accountId: NOMINA.id,
+        }),
+        entry({
+          type: 'income',
+          group: 'variable',
+          plannedAmount: 50_000,
+          actualAmount: 50_000,
+          accountId: VISA.id,
+        }),
+        entry({ type: 'expense', group: 'fixed', plannedAmount: 1_000_000, actualAmount: 1_000_000 }),
+        entry({
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 300_000,
+          actualAmount: 300_000,
+          accountId: VISA.id,
+          accountRole: 'purchase',
+        }),
+        entry({
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 200_000,
+          actualAmount: 200_000,
+          accountId: CHECKING.id,
+        }),
+        entry({
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 150_000,
+          actualAmount: 150_000,
+          accountId: NOMINA.id,
+        }),
+        entry({
+          type: 'expense',
+          group: 'variable',
+          plannedAmount: 120_000,
+          actualAmount: 120_000,
+          accountId: VISA.id,
+          accountRole: 'payment',
+        }),
+        entry({
+          type: 'expense',
+          group: 'fixed',
+          plannedAmount: 45_000,
+          actualAmount: 0,
+          status: 'pending',
+          accountId: VISA.id,
+          accountRole: 'purchase',
+        }),
+        entry({
+          type: 'expense',
+          group: 'fixed',
+          plannedAmount: 60_000,
+          actualAmount: 0,
+          status: 'pending',
+          accountId: CHECKING.id,
+        }),
+        entry({
+          type: 'expense',
+          group: 'fixed',
+          plannedAmount: 100_000,
+          actualAmount: 0,
+          status: 'pending',
+        }),
+      ];
+
+      const budget = calculateMonthlyBudgetSummary(entries, '2026-10', accounts);
+      expect(budget.receivedIncome).toBe(4_500_000);
+      expect(budget.plannedIncome).toBe(4_500_000);
+      expect(budget.paidExpenses).toBe(1_120_000);
+      expect(budget.pendingExpenses).toBe(100_000);
+      expect(budget.plannedExpenses).toBe(1_220_000);
+      expect(budget.netCashFlow).toBe(3_380_000);
+      expect(budget.projectedNetFlow).toBe(3_280_000);
+
+      // Accounts themselves still reflect every linked completed movement accurately.
+      const accountsSummary = calculateFinancialAccountsSummary(accounts, entries, '2026-10');
+      const visaSummary = accountsSummary.accounts.find((a) => a.accountId === VISA.id);
+      const nominaSummary = accountsSummary.accounts.find((a) => a.accountId === NOMINA.id);
+      const checkingSummary = accountsSummary.accounts.find((a) => a.accountId === CHECKING.id);
+
+      // Visa: 500k opening + 300k purchase - 120k payment - 50k refund = 630k owed; 3M - 630k = 2.37M available.
+      expect(visaSummary).toMatchObject({
+        spentThisMonth: 300_000,
+        paidThisMonth: 170_000,
+        closingBalance: 630_000,
+        availableCredit: 2_370_000,
+      });
+      // Nomina (savings): 1M + 500k deposit - 150k withdrawal = 1.35M.
+      expect(nominaSummary).toMatchObject({
+        spentThisMonth: 150_000,
+        paidThisMonth: 500_000,
+        closingBalance: 1_350_000,
+      });
+      // Checking: 800k - 200k = 600k.
+      expect(checkingSummary).toMatchObject({
+        spentThisMonth: 200_000,
+        paidThisMonth: 0,
+        closingBalance: 600_000,
+      });
+
+      const savings = calculateMonthlySavingsSummary(
+        [{ id: 'savings', name: 'Ahorros', openingBalance: 1_000_000 }],
+        [],
+        entries,
+        budget,
+        '2026-10'
+      );
+      expect(savings.savings.currentBalance).toBe(4_380_000);
+      expect(savings.savings.projectedAfterPendingExpenses).toBe(4_280_000);
+
+      const closed = closeMonthAndRollover({
+        closingMonthKey: '2026-10',
+        closedAtIso: '2026-10-31T23:59:00.000Z',
+        concepts: [],
+        entries,
+        debts: [],
+        savingsBuckets: [{ id: 'savings', name: 'Ahorros', openingBalance: 1_000_000 }],
+        financialAccounts: accounts,
+      });
+      expect(closed.snapshot.budget.netCashFlow).toBe(3_380_000);
+      expect(closed.snapshot.closingSavings.savingsClosingBalance).toBe(4_380_000);
+      expect(closed.nextMonthSavingsBuckets[0]?.openingBalance).toBe(4_380_000);
     });
   });
 });

@@ -9,6 +9,7 @@
  * integers; shares are plain ratios used to draw, never stored.
  */
 
+import { entryAffectsMonthlyCashFlow } from '../accounts/financialAccounts';
 import { calculateMonthlyBudgetSummary } from '../budget/budgetCalculator';
 import { addMonthsToMonthKey, assertValidMonthKey } from '../date/monthKey';
 import { calculateDebtsSummary, type DebtPayoffProjection } from '../debts/debtCalculator';
@@ -16,6 +17,7 @@ import type {
   Concept,
   Debt,
   DebtPayment,
+  FinancialAccount,
   MonthEntry,
   MonthlyBudgetSummary,
   MonthSnapshot,
@@ -41,6 +43,7 @@ export interface MonthlyHistoryInput {
   debtsByMonth: Readonly<Record<string, readonly Debt[]>>;
   savingsBucketsByMonth: Readonly<Record<string, readonly SavingsBucket[]>>;
   closedSnapshots: Readonly<Record<string, MonthSnapshot>>;
+  financialAccounts?: readonly FinancialAccount[];
   maxMonths?: number;
 }
 
@@ -270,7 +273,11 @@ export function buildMonthlyHistory(input: MonthlyHistoryInput): MonthlyHistoryP
       return buildPointFromSnapshot(snapshot, buckets);
     }
 
-    const budget = calculateMonthlyBudgetSummary(input.entries, monthKey);
+    const budget = calculateMonthlyBudgetSummary(
+      input.entries,
+      monthKey,
+      input.financialAccounts
+    );
     const savings = calculateMonthlySavingsSummary(
       buckets,
       input.concepts,
@@ -338,16 +345,26 @@ function toShare(amount: number, total: number): number {
 export function buildExpenseDistribution(
   entries: readonly MonthEntry[],
   monthKey: string,
-  maxSlices = 5
+  maxSlices = 5,
+  financialAccounts?: readonly FinancialAccount[]
 ): ExpenseDistribution {
   assertValidMonthKey(monthKey);
   if (!Number.isSafeInteger(maxSlices) || maxSlices < 1) {
     throw new RangeError(`maxSlices must be a positive integer, got ${maxSlices}.`);
   }
 
+  const accountsById =
+    financialAccounts && financialAccounts.length > 0
+      ? new Map(financialAccounts.map((account) => [account.id, account]))
+      : undefined;
+
   const byConcept = new Map<string, { label: string; amount: number }>();
   for (const entry of entries) {
-    if (entry.monthKey !== monthKey || entry.type !== 'expense') {
+    if (
+      entry.monthKey !== monthKey ||
+      entry.type !== 'expense' ||
+      !entryAffectsMonthlyCashFlow(entry, accountsById)
+    ) {
       continue;
     }
     const amount = assertSafeMoneyInteger(

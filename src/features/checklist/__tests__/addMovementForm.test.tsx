@@ -385,6 +385,101 @@ describe('ChecklistAddMovementForm & HeroAmountField', () => {
   );
 
   it.each(PLATFORM_SKIN_IDS)(
+    'shows timely payment date and payment date pickers directly in add and edit forms for expenses and incomes (%s skin, ADR 0047)',
+    (skin) => {
+      const { onCreateCustomMovement } = renderAddForm({ skin });
+
+      // Both date pickers are visible directly without expanding "Más opciones".
+      expect(screen.queryByTestId('add-movement-more-options-panel')).toBeNull();
+      expect(screen.getByTestId('add-movement-due-date-trigger')).toBeTruthy();
+      expect(screen.getByTestId('add-movement-paid-date-trigger')).toBeTruthy();
+      expect(screen.getByTestId('add-movement-paid-date-hint')).toHaveTextContent(
+        'Opcional. Si la dejas vacía, quedará como pendiente.'
+      );
+
+      // Switch to Ingreso and pick both dates using the native picker modal.
+      fireEvent.press(screen.getByTestId('modal-type-income'));
+      fireEvent.press(screen.getByTestId('add-movement-due-date-trigger'));
+      fireEvent(
+        screen.getByTestId('add-movement-due-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 15, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('add-movement-due-date-picker-confirm'));
+
+      fireEvent.press(screen.getByTestId('add-movement-paid-date-trigger'));
+      fireEvent(
+        screen.getByTestId('add-movement-paid-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 14, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('add-movement-paid-date-picker-confirm'));
+      expect(screen.getByTestId('add-movement-paid-date-hint')).toHaveTextContent(
+        'Se guardará como recibido en esta fecha.'
+      );
+
+      fireEvent.changeText(screen.getByTestId('custom-concept-name-input'), 'Quincena');
+      fireEvent.changeText(screen.getByTestId('movement-amount-input'), '1500000');
+      fireEvent.press(screen.getByTestId('submit-movement-button'));
+
+      expect(onCreateCustomMovement).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Quincena',
+          type: 'income',
+          amount: 1_500_000,
+          dueDate: '2026-10-15',
+          completedAt: '2026-10-14',
+        })
+      );
+
+      // Edit form loads existing dates and allows editing / clearing them.
+      const onEditEntry = jest.fn();
+      const completedEntry: MonthEntry = {
+        ...SAMPLE_ENTRIES[0]!,
+        status: 'completed',
+        dueDate: '2026-10-15',
+        completedAt: '2026-10-14',
+      };
+      render(
+        <BFlowThemeProvider initialMode="dark" skin={skin}>
+          <ChecklistEditEntryForm
+            entry={completedEntry}
+            concept={SAMPLE_CONCEPTS[0]}
+            debts={SAMPLE_DEBTS}
+            savingsBuckets={SAMPLE_BUCKETS}
+            onEditEntry={onEditEntry}
+            onClose={jest.fn()}
+          />
+        </BFlowThemeProvider>
+      );
+
+      expect(screen.getByTestId('edit-entry-due-date-value')).toHaveTextContent('15 oct 2026');
+      expect(screen.getByTestId('edit-entry-paid-date-value')).toHaveTextContent('14 oct 2026');
+
+      fireEvent.press(screen.getByTestId('edit-entry-paid-date-clear'));
+      fireEvent.press(screen.getByTestId('edit-entry-due-date-trigger'));
+      fireEvent(
+        screen.getByTestId('edit-entry-due-date-picker-native'),
+        'onChange',
+        { type: 'set' },
+        new Date(2026, 9, 20, 12, 0, 0)
+      );
+      fireEvent.press(screen.getByTestId('edit-entry-due-date-picker-confirm'));
+      fireEvent.press(screen.getByTestId('save-edit-entry-button'));
+
+      expect(onEditEntry).toHaveBeenCalledWith(
+        completedEntry.id,
+        expect.objectContaining({
+          dueDate: '2026-10-20',
+          completedAt: null,
+        })
+      );
+    }
+  );
+
+  it.each(PLATFORM_SKIN_IDS)(
     'keeps only one form open at a time and resets transient modes on month change (%s skin)',
     (skin) => {
       const budget = {

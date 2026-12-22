@@ -19,6 +19,7 @@ import {
   Concept,
   Debt,
   DebtPayment,
+  FinancialAccount,
   MonthEntry,
   MonthSnapshot,
   SavingsBucket,
@@ -33,6 +34,7 @@ export interface CloseMonthInput {
   debts: readonly Debt[];
   debtPayments?: readonly DebtPayment[];
   savingsBuckets: readonly SavingsBucket[];
+  financialAccounts?: readonly FinancialAccount[];
   /**
    * The next month as it is today, when it already exists (the closed month was reopened).
    * Without it, the next month is planned from the recurring concepts.
@@ -54,7 +56,11 @@ export interface CloseMonthResult {
 export function closeMonthAndRollover(input: CloseMonthInput): CloseMonthResult {
   assertValidMonthKey(input.closingMonthKey);
 
-  const budget = calculateMonthlyBudgetSummary(input.entries, input.closingMonthKey);
+  const budget = calculateMonthlyBudgetSummary(
+    input.entries,
+    input.closingMonthKey,
+    input.financialAccounts
+  );
   const checklist = calculateChecklistProgress(
     input.concepts,
     input.entries,

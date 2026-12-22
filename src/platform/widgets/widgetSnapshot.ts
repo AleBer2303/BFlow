@@ -10,6 +10,7 @@ import {
   type Concept,
   type Debt,
   type DebtPayment,
+  type FinancialAccount,
   type MonthEntry,
   type MonthSnapshot,
   type SavingsBucket,
@@ -187,6 +188,7 @@ export interface BuildWidgetSnapshotInput {
   debtsByMonth: Readonly<Record<string, readonly Debt[]>>;
   savingsBucketsByMonth: Readonly<Record<string, readonly SavingsBucket[]>>;
   closedSnapshots: Readonly<Record<string, MonthSnapshot>>;
+  financialAccounts?: readonly FinancialAccount[];
   updatedAtIso?: string;
   currencySymbol?: string;
   thousandsSeparator?: string;
@@ -266,6 +268,7 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
     debtsByMonth: input.debtsByMonth,
     savingsBucketsByMonth: input.savingsBucketsByMonth,
     closedSnapshots: input.closedSnapshots,
+    financialAccounts: input.financialAccounts,
     maxMonths: WIDGET_MAX_TREND_POINTS,
   });
   const current = history[history.length - 1];
@@ -273,7 +276,11 @@ export function buildWidgetSnapshot(input: BuildWidgetSnapshotInput): WidgetSnap
     throw new Error('buildMonthlyHistory returned an empty window');
   }
 
-  const budget = calculateMonthlyBudgetSummary(input.entries, input.monthKey);
+  const budget = calculateMonthlyBudgetSummary(
+    input.entries,
+    input.monthKey,
+    input.financialAccounts
+  );
   const checklist = calculateChecklistProgress(input.concepts, input.entries, input.monthKey);
   const debts = calculateDebtsSummary(
     input.debtsByMonth[input.monthKey] ?? [],

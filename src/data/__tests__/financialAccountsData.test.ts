@@ -87,11 +87,13 @@ describe('data/accounts — Firestore mappers and rules (ADR 0034)', () => {
     expect(() => serializeFinancialAccountForFirestore({ ...VISA, ...overrides } as never)).toThrow();
   });
 
-  it('accepts the account link on entries and rejects an unknown role', () => {
-    expect(serializeMonthEntryForFirestore(ENTRY)).toMatchObject({
+  it('accepts the account link and ADR 0047 date fields on entries and concepts, rejecting invalid values', () => {
+    expect(serializeMonthEntryForFirestore({ ...ENTRY, dueDate: '2026-10-15' })).toMatchObject({
       accountId: 'acc_visa',
       accountRole: 'purchase',
+      dueDate: '2026-10-15',
     });
+    expect(monthEntrySchema.safeParse({ ...ENTRY, dueDate: '15-10-2026' }).success).toBe(false);
     expect(monthEntrySchema.safeParse({ ...ENTRY, accountRole: 'refund' }).success).toBe(false);
     expect(monthEntrySchema.safeParse({ ...ENTRY, accountId: '' }).success).toBe(false);
     const { accountId: _id, accountRole: _role, ...unlinked } = ENTRY;
@@ -113,6 +115,10 @@ describe('data/accounts — Firestore mappers and rules (ADR 0034)', () => {
     expect(rules).toContain("'accountId',");
     expect(rules).toContain("'accountRole',");
     expect(rules).toContain("data.accountRole in ['purchase', 'payment']");
+    expect(rules).toContain("'defaultDueDay'");
+    expect(rules).toContain("isOptionalDayOfMonth(data, 'defaultDueDay')");
+    expect(rules).toContain("'dueDate'");
+    expect(rules).toContain("isOptionalIsoDate(data, 'dueDate')");
     // Every field the schema can write is allowed by the rules.
     const accountFields = Object.keys(VISA).concat(['debitKind']);
     for (const field of accountFields) {
@@ -145,6 +151,29 @@ describe('data/accounts — repositories and offline queue', () => {
     await repo.saveFinancialAccount(uid, VISA);
     await repo.resetFullAccountInCloud('local-demo', '2027-01');
     expect((await repo.loadFullCloudAccount('local-demo')).financialAccounts).toEqual([]);
+  });
+
+  it('excludes credit purchases from netCashFlow when closing a month in InMemoryBudgetRepository (ADR 0046)', async () => {
+    const repo = new InMemoryBudgetRepository();
+    await repo.saveFinancialAccount(uid, VISA);
+    await repo.saveOrUpdateEntry(uid, {
+      id: '2026-10_exp_card_purchase',
+      monthKey: '2026-10',
+      conceptId: 'exp_card_purchase',
+      conceptName: 'Compra con tarjeta',
+      type: 'expense',
+      group: 'variable',
+      plannedAmount: 200_000,
+      actualAmount: 200_000,
+      status: 'completed',
+      completedAt: '2026-10-15',
+      accountId: VISA.id,
+      accountRole: 'purchase',
+    });
+
+    const closed = await repo.closeMonth(uid, '2026-10', '2026-10-31T23:59:00.000Z');
+    expect(closed.snapshot.budget.netCashFlow).toBe(1_080_000);
+    expect(closed.snapshot.budget.paidExpenses).toBe(2_920_000);
   });
 
   it('replays queued account writes and merges repeated writes of the same account', async () => {

@@ -57,6 +57,26 @@ export function describeAccountLink(
   return label;
 }
 
+/** Short explanation of how linking the movement to `account` affects balances and cash flow. */
+export function describeAccountLinkEffect(
+  account: FinancialAccount | undefined,
+  movementType: ConceptType,
+  accountRole: AccountMovementRole
+): string | null {
+  if (!account) return null;
+  if (account.type === 'credit') {
+    if (movementType === 'income') {
+      return 'Se aplica como reembolso o abono en la tarjeta (no suma al Flujo Neto).';
+    }
+    return accountRole === 'payment'
+      ? 'Reduce lo pendiente en la tarjeta y se resta del Flujo Neto.'
+      : 'Se descuenta del cupo de la tarjeta y queda pendiente por pagar (no resta del Flujo Neto).';
+  }
+  return movementType === 'income'
+    ? 'Suma al saldo de esta cuenta y a tus ingresos del mes.'
+    : 'Se descuenta directamente del saldo de esta cuenta (no resta del Flujo Neto).';
+}
+
 export function AccountLinkFields({
   accounts,
   movementType,
@@ -84,6 +104,7 @@ export function AccountLinkFields({
   const selected = accountId ? accounts.find((a) => a.id === accountId) : undefined;
   const showRole = selected?.type === 'credit' && movementType === 'expense';
   const isExpense = movementType === 'expense';
+  const effectHint = describeAccountLinkEffect(selected, movementType, accountRole);
 
   return (
     <View style={{ gap: spacing.xs }}>
@@ -145,6 +166,16 @@ export function AccountLinkFields({
             );
           })}
         </View>
+      ) : null}
+
+      {effectHint ? (
+        <AppText
+          testID={`${testIDPrefix}-account-effect-hint`}
+          variant="micro"
+          color={colors.text.secondary}
+        >
+          {effectHint}
+        </AppText>
       ) : null}
     </View>
   );
